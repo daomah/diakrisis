@@ -1,0 +1,175 @@
+package org.diakrisis.app
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.runtime.*
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import com.vitorpamplona.quartz.nip01Core.core.Event
+import com.vitorpamplona.quartz.nip19Bech32.entities.*
+import org.json.JSONObject
+import org.junit.*
+import org.junit.Assert.*
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class TestReaderUi {
+    @get:Rule(order = 0)
+    val host =
+        object : org.junit.rules.ExternalResource() {
+            override fun before() {
+                val app = org.robolectric.RuntimeEnvironment.getApplication()
+                val component =
+                    android.content.ComponentName(
+                        app,
+                        androidx.activity.ComponentActivity::class.java,
+                    )
+                org.robolectric.Shadows.shadowOf(app.packageManager)
+                    .addActivityIfNotPresent(component)
+            }
+        }
+    @get:Rule(order = 1) val ui = createComposeRule()
+    private val key = "ab".repeat(32)
+    private val id = "cd".repeat(32)
+    private val event = Event(id, key, 2, 1, emptyArray(), "An earlier prediction", "")
+    private val shelf =
+        Shelf(
+            mapOf(id to event),
+            emptySet(),
+            emptyList(),
+            null,
+            emptyList(),
+            emptyList(),
+            mapOf(key to JSONObject().put("name", "Max")),
+        )
+
+    @Test
+    fun chooseIdentityOrPacks() {
+        var imported = ""
+        var amber = false
+        var packs = false
+        ui.setContent {
+            var step by remember { mutableStateOf("choose") }
+            Welcome(
+                shelf,
+                step,
+                { step = it },
+                { packs = true },
+                { amber = true },
+                { imported = it },
+                {},
+                false,
+                {},
+                {},
+            )
+        }
+        ui.onNodeWithText("Explore packs without an account").assertIsDisplayed().performClick()
+        ui.onNodeWithText("Use Amber").assertIsDisplayed().performClick()
+        ui.onNodeWithText("Use my npub or NIP-05").assertIsDisplayed().performClick()
+        ui.onNode(hasSetTextAction()).performTextInput(NPub.create(key))
+        ui.onNodeWithText("Import follows").performClick()
+        ui.runOnIdle {
+            assertTrue(amber && packs)
+            assertEquals(NPub.create(key), imported)
+        }
+    }
+
+    @Test
+    fun followButtonsHaveVisibleText() {
+        val pack =
+            Event(id, key, 1, 39089, arrayOf(arrayOf("p", key), arrayOf("d", "test")), "", "")
+        var followed = false
+        ui.setContent {
+            Members(pack, shelf, false) { keys, _, remove ->
+                followed = keys == listOf(key) && !remove
+            }
+        }
+        ui.onNodeWithText("Follow all privately").assertIsDisplayed()
+        ui.onNodeWithText("Follow").assertIsDisplayed().performClick()
+        ui.runOnIdle { assertTrue(followed) }
+    }
+
+    @Test
+    fun noteControlsAreLabeledAndSaveWorks() {
+        var saved = ""
+        ui.setContent {
+            Column { NoteActions(event, emptyList()) { _, _, _, list -> saved = list } }
+        }
+        ui.onNodeWithText("React", substring = true).assertIsDisplayed()
+        ui.onNodeWithText("Would boost").assertIsDisplayed()
+        ui.onNodeWithText("Save to list").performClick()
+        ui.onNodeWithText("Save").assertIsDisplayed().performClick()
+        ui.runOnIdle { assertEquals("Later", saved) }
+    }
+
+    @Test
+    fun firstEditionWithPacksNeedsNoIdentity() {
+        var built = false
+        ui.setContent {
+            Welcome(
+                shelf.copy(packs = listOf(event)),
+                "review",
+                {},
+                {},
+                { fail("Amber should not open") },
+                { fail("Identity import should not run") },
+                { built = true },
+                false,
+                {},
+                {},
+            )
+        }
+        ui.onNodeWithText("Build my first edition").performClick()
+        ui.runOnIdle { assertTrue(built) }
+    }
+
+    @Test
+    fun recapGroupsPrivateActionsByNote() {
+        val actions =
+            listOf(
+                template(event, 7, "❤", 42),
+                template(event, 6, "", 42),
+                template(event, 30003, "", 42),
+            )
+        val end =
+            shelf.copy(
+                issue = Issue(42, 42, 1, 1),
+                cards = listOf(Card(id, "From follows", seen = true)),
+                actions = actions,
+            )
+        ui.setContent { Pages(end, {}, {}, { _, _, _, _ -> }) }
+        ui.onNodeWithText("You're caught up").assertIsDisplayed()
+        ui.onNodeWithText("Saved to Later", substring = true).assertIsDisplayed()
+        ui.onNodeWithText("Would boost", substring = true).assertIsDisplayed()
+        ui.onAllNodesWithText(event.content).assertCountEquals(1)
+        ui.onNodeWithText("Build next edition early").assertDoesNotExist()
+    }
+
+    @Test
+    fun referencesRenderFromCacheWithoutRecursion() {
+        val profile = NProfile.create(key, null)
+        val quote = NEvent.create(id, key, 1, null)
+        val raw = "Hello @${NPub.create(key)}, nostr:$profile!\nnostr:$quote"
+        assertEquals("Hello @Max, @Max!\n↳ Max", shelf.readable(raw))
+        assertEquals(
+            listOf(Reference(key, true), Reference(key, true), Reference(id, false)),
+            references(raw),
+        )
+        ui.setContent { Column { NoteBody(raw, shelf) } }
+        ui.onNodeWithText("Hello @Max, @Max!").assertIsDisplayed()
+        ui.onNodeWithText(event.content).assertIsDisplayed()
+        ui.onNodeWithText("nevent1", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun missingQuoteAndProfileStayCompact() {
+        val missing = "00".repeat(32)
+        val raw = "nostr:" + NNote.create(missing)
+        assertTrue(shelf.readable(NPub.create(missing)).length < 20)
+        assertEquals("ordinary text", shelf.readable("ordinary text"))
+        ui.setContent { Column { NoteBody(raw, shelf) } }
+        ui.onNodeWithText("Quoted note unavailable").assertIsDisplayed()
+    }
+}

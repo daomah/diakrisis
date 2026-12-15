@@ -145,7 +145,7 @@ class Relays(private val context: Context, private val store: Store) : AutoClose
         return writes.take(2) + fallback
     }
 
-    suspend fun discover() {
+    suspend fun discover(packsReady: suspend () -> Unit) {
         val seeds = context.starters()
         val urls = outbox(seeds.map { it.author })
         query(
@@ -159,6 +159,7 @@ class Relays(private val context: Context, private val store: Store) : AutoClose
                 )
             } + Filter(kinds = packKinds, limit = 40),
         )
+        packsReady()
         val people =
             store
                 .read()
@@ -171,7 +172,7 @@ class Relays(private val context: Context, private val store: Store) : AutoClose
         val sample =
             store.read().filter { it.kind in packKinds }.take(5).flatMap { it.members().take(6) }
         if (sample.isNotEmpty())
-            query(outbox(sample), listOf(Filter(authors = sample, kinds = listOf(1), limit = 8)))
+            query(urls, listOf(Filter(authors = sample, kinds = listOf(1), limit = 8)))
     }
 
     suspend fun profiles(keys: List<String>) {
@@ -191,7 +192,38 @@ class Relays(private val context: Context, private val store: Store) : AutoClose
         store.insert(list.members().map { Follow(it, "import:kind3") })
     }
 
-    suspend fun fetch(people: List<String>) {
+    // Resolve an entire batch independently of paging, saves and other private actions.
+    suspend fun enrich(cards: List<Card>) {
+        val ids = cards.map { it.id }.toSet()
+        val cached =
+            store.events().mapNotNull { Event.fromJsonOrNull(it.json) }.associateBy { it.id }
+        val notes = ids.mapNotNull { cached[it] }
+        val refs = notes.flatMap { references(it.content) }
+        val quotes = refs.filterNot { it.profile }.map { it.hex }.distinct().take(40)
+        val missing = quotes.filterNot { it in cached }
+        val resolved =
+            if (missing.isEmpty()) emptyList()
+            else
+                query(
+                    fallback,
+                    listOf(Filter(ids = missing, kinds = listOf(1, 30023), limit = missing.size)),
+                )
+        val all = notes + quotes.mapNotNull { cached[it] } + resolved
+        val known = cached.values.filter { it.kind == 0 }.map { it.pubKey }.toSet()
+        val people =
+            (all.map { it.pubKey } +
+                    all.flatMap { references(it.content) }.filter { it.profile }.map { it.hex })
+                .distinct()
+                .filterNot { it in known }
+                .take(100)
+        if (people.isNotEmpty())
+            query(
+                fallback,
+                listOf(Filter(authors = people, kinds = listOf(0), limit = people.size)),
+            )
+    }
+
+    suspend fun fetch(people: List<String>, first: Boolean) {
         if (people.isEmpty()) return
         val authors = people.take(100)
         val urls = outbox(authors)
@@ -203,11 +235,13 @@ class Relays(private val context: Context, private val store: Store) : AutoClose
                 Filter(authors = authors, kinds = listOf(30023), limit = 30),
             ),
         )
+        // Direct follows are enough for a cold start.
+        if (first && store.actions().none { it.kind in weights }) return
         val second = store.read().secondDegree(authors)
         val curators = authors + second
         val activity =
             query(
-                outbox(curators),
+                if (second.isEmpty()) urls else outbox(second),
                 listOf(Filter(authors = curators, kinds = weights.keys.toList(), limit = 150)),
             )
         // Resolve public references independently of the reader's private scores.

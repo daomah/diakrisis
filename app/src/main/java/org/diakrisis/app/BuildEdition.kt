@@ -14,7 +14,11 @@ val weights = mapOf(7 to 1, 6 to 2, 16 to 2, 10003 to 3, 30003 to 3, 9802 to 4)
 
 fun List<Event>.secondDegree(authors: List<String>) = filter {
     it.kind == 3 && it.pubKey in authors
-}.flatMap { it.members() }.distinct().filterNot { it in authors }.take(60)
+}
+    .flatMap { it.members() }
+    .distinct()
+    .filterNot { it in authors }
+    .take(60)
 
 fun List<Pair<String, Int>>.signals() =
     groupBy({ it.first }, { it.second }).mapValues { it.value.max() }
@@ -74,15 +78,17 @@ fun Context.plan() {
     prefs().edit { putLong("planned", slot) }
 }
 
-fun Context.requestEdition() {
+fun Context.requestEdition(): java.util.UUID {
     val work =
         OneTimeWorkRequestBuilder<BuildEdition>()
+            .addTag("manual")
             .setConstraints(Constraints.Builder().setRequiresBatteryNotLow(true).build())
             .build()
     WorkManager.getInstance(this)
         .enqueueUniqueWork("requested", ExistingWorkPolicy.KEEP, work)
         .result
         .get()
+    return work.id
 }
 
 class BuildEdition(private val context: Context, params: WorkerParameters) :
@@ -126,19 +132,30 @@ class BuildEdition(private val context: Context, params: WorkerParameters) :
                                 .distinct()
                         }
                 if (authors.isEmpty()) return@withLock Result.failure()
-                Relays(context, store).use { it.fetch(authors) }
-                val size = prefs.getInt("size", 25)
-                val fresh = store.read()
-                db.runInTransaction {
-                    val cards = recommend(store, fresh, authors, size)
-                    if (cards.isNotEmpty() || current != 0L)
-                        store.replace(Issue(slot, now(), size), cards)
-                    store.prune(now() - prefs.getInt("days", 30) * 86400L)
-                }
-                if (store.current() == null) Result.failure()
-                else {
-                    if (timed == 0L) context.plan()
-                    Result.success()
+                setProgress(workDataOf("stage" to "Finding notes and articles…"))
+                Relays(context, store).use { relays ->
+                    withTimeoutOrNull(if (current == 0L) 16000L else 30000L) {
+                        relays.fetch(authors, current == 0L)
+                    }
+                    setProgress(workDataOf("stage" to "Putting your edition together…"))
+                    val size = prefs.getInt("size", 25)
+                    val fresh = store.read()
+                    db.runInTransaction {
+                        val cards = recommend(store, fresh, authors, size)
+                        if (cards.isNotEmpty() || (current != 0L && timed != 0L))
+                            store.replace(Issue(slot, now(), size), cards)
+                        store.prune(now() - prefs.getInt("days", 30) * 86400L)
+                    }
+                    if (store.current()?.scheduled != slot) Result.failure()
+                    else {
+                        if (timed == 0L) context.plan()
+                        setProgress(workDataOf("stage" to "Loading names and quoted notes…"))
+                        withTimeoutOrNull(12000L) {
+                            relays.enrich(store.slots().map { it.card })
+                            prefs.edit { putLong("resolvedIssue", slot) }
+                        }
+                        Result.success()
+                    }
                 }
             }
         }

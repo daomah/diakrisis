@@ -5,6 +5,7 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.*
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.*
@@ -75,7 +76,7 @@ fun Act(label: String, action: () -> Unit) {
                 contentColor = Ink.abyss,
             ),
     ) {
-        Text(label)
+        Text(text = label, color = Ink.abyss)
     }
 }
 
