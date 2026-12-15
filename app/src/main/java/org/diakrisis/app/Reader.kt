@@ -1,0 +1,237 @@
+package org.diakrisis.app
+
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.text.*
+import androidx.compose.ui.text.font.*
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.unit.*
+import androidx.core.net.toUri
+import com.vitorpamplona.quartz.nip01Core.core.Event
+import java.net.URL
+import javax.net.ssl.HttpsURLConnection
+import kotlinx.coroutines.*
+import org.commonmark.node.*
+import org.commonmark.parser.Parser
+
+object Ink {
+    val abyss = Color(0xFF0A0A12)
+    val void = Color(0xFF111120)
+    val midnight = Color(0xFF1A1A2E)
+    val fallen = Color(0xFF252538)
+    val steel = Color(0xFF3E4A6B)
+    val ash = Color(0xFF5A5A78)
+    val lamb = Color(0xFFE8E8F0)
+    val theotokos = Color(0xFFC792EA)
+    val `deep-violet` = Color(0xFF7B5EA7)
+    val firmament = Color(0xFF4FC3F7)
+    val halo = Color(0xFFE8C27A)
+    val antichrist = Color(0xFFFF4550)
+    val martyrdom = Color(0xFFFF6B91)
+    val vigil =
+        darkColorScheme(
+            background = abyss,
+            surface = void,
+            surfaceContainer = midnight,
+            surfaceContainerHigh = steel,
+            outlineVariant = fallen,
+            onBackground = lamb,
+            onSurface = lamb,
+            primary = theotokos,
+            onPrimary = abyss,
+            primaryContainer = `deep-violet`,
+            secondary = firmament,
+            tertiary = halo,
+            onTertiary = abyss,
+            error = antichrist,
+            errorContainer = martyrdom,
+        )
+    val pascha =
+        lightColorScheme(
+            background = lamb,
+            surface = lamb,
+            onBackground = midnight,
+            onSurface = midnight,
+            primary = `deep-violet`,
+            onPrimary = Color.White,
+            tertiary = halo,
+            onTertiary = abyss,
+        )
+}
+
+@Composable
+fun Act(label: String, action: () -> Unit) {
+    FilledTonalButton(
+        onClick = action,
+        colors =
+            ButtonDefaults.filledTonalButtonColors(
+                containerColor = Ink.halo,
+                contentColor = Ink.abyss,
+            ),
+    ) {
+        Text(label)
+    }
+}
+
+fun remoteBytes(url: String, limit: Int): ByteArray {
+    val connection = URL(url).openConnection() as HttpsURLConnection
+    connection.instanceFollowRedirects = false
+    connection.connectTimeout = 5000
+    connection.readTimeout = 6000
+    try {
+        require(connection.responseCode == 200)
+        return connection.inputStream.use { input ->
+            val bytes = java.io.ByteArrayOutputStream()
+            val buffer = ByteArray(8192)
+            while (true) {
+                val n = input.read(buffer)
+                if (n < 0) break
+                require(bytes.size() + n <= limit)
+                bytes.write(buffer, 0, n)
+            }
+            bytes.toByteArray()
+        }
+    } finally {
+        connection.disconnect()
+    }
+}
+
+@Composable
+fun RemoteImage(url: String, modifier: Modifier) {
+    val image by
+        produceState<ImageBitmap?>(null, url) {
+            value =
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        val bytes = remoteBytes(url, 4_000_000)
+                        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+                        require(opts.outWidth in 1..8000 && opts.outHeight in 1..8000)
+                        opts.inSampleSize =
+                            (maxOf(opts.outWidth, opts.outHeight) / 800).coerceAtLeast(1)
+                        opts.inJustDecodeBounds = false
+                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)?.asImageBitmap()
+                    }
+                        .getOrNull()
+                }
+        }
+    image?.let { Image(it, "Remote image", modifier) }
+}
+
+data class Article(val body: AnnotatedString, val images: List<String>, val links: List<String>)
+
+fun markdown(source: String, quotes: List<String>, size: Int): Article {
+    val images = mutableListOf<String>()
+    val links = mutableListOf<String>()
+    val body = buildAnnotatedString {
+        fun render(node: Node) {
+            val start = length
+            when (node) {
+                is org.commonmark.node.Text -> append(node.literal)
+                is SoftLineBreak,
+                is HardLineBreak -> append("\n")
+                is Code -> append(node.literal)
+                is FencedCodeBlock -> append(node.literal)
+                is IndentedCodeBlock -> append(node.literal)
+                is BlockQuote -> append("│  ")
+                is ListItem ->
+                    append(
+                        if (node.parent is OrderedList) {
+                            val first = (node.parent as OrderedList).markerStartNumber ?: 1
+                            "${first+generateSequence(node.previous) { it.previous }.count()}. "
+                        } else "•  "
+                    )
+                is org.commonmark.node.Image -> {
+                    images.add(node.destination)
+                    append("[Image] ")
+                }
+                is Link -> links.add(node.destination)
+            }
+            var child = node.firstChild
+            while (child != null) {
+                render(child)
+                child = child.next
+            }
+            val style =
+                when (node) {
+                    is Heading ->
+                        SpanStyle(
+                            fontSize = (size + 10 - node.level).sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    is StrongEmphasis -> SpanStyle(fontWeight = FontWeight.Bold)
+                    is Emphasis,
+                    is BlockQuote -> SpanStyle(fontStyle = FontStyle.Italic)
+                    is Link -> SpanStyle(color = Ink.firmament)
+                    is Code,
+                    is FencedCodeBlock -> SpanStyle(fontFamily = FontFamily.Monospace)
+                    else -> null
+                }
+            if (style != null && length > start) addStyle(style, start, length)
+            if (node is Heading || node is org.commonmark.node.Paragraph || node is BlockQuote)
+                append("\n\n")
+        }
+        render(Parser.builder().build().parse(source))
+        val text = toAnnotatedString().text
+        Regex("nostr:[A-Za-z0-9]+").findAll(text).forEach {
+            addStyle(SpanStyle(color = Ink.firmament), it.range.first, it.range.last + 1)
+            links.add(it.value)
+        }
+        quotes
+            .filter { it.isNotBlank() }
+            .forEach {
+                val i = text.indexOf(it)
+                if (i >= 0)
+                    addStyle(SpanStyle(color = Ink.abyss, background = Ink.halo), i, i + it.length)
+            }
+    }
+    return Article(body, images.distinct(), links.distinct())
+}
+
+@Composable
+fun Reader(event: Event, quotes: List<String>, highlight: (String) -> Unit) {
+    var size by remember { mutableIntStateOf(19) }
+    var show by remember(event.id) { mutableStateOf(false) }
+    var selection by remember(event.id) { mutableStateOf(TextRange.Zero) }
+    val article = remember(event.id, quotes, size) { markdown(event.content, quotes, size) }
+    val uri = androidx.compose.ui.platform.LocalUriHandler.current
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        TextButton({ size = maxOf(14, size - 2) }) { Text("A−") }
+        TextButton({ size = minOf(36, size + 2) }) { Text("A+") }
+        if (!selection.collapsed)
+            Act("Highlight") {
+                highlight(article.body.text.substring(selection.min, selection.max))
+                selection = TextRange.Zero
+            }
+    }
+    Column(Modifier.verticalScroll(rememberScrollState()).fillMaxWidth()) {
+        Text(event.title, style = MaterialTheme.typography.headlineMedium, color = Ink.lamb)
+        if (article.images.isNotEmpty() && !show)
+            TextButton({ show = true }) { Text("Load images") }
+        BasicTextField(
+            TextFieldValue(article.body, selection),
+            { selection = it.selection },
+            Modifier.fillMaxWidth().padding(vertical = 16.dp),
+            readOnly = true,
+            textStyle =
+                TextStyle(
+                    color = Ink.lamb,
+                    fontFamily = FontFamily.Serif,
+                    fontSize = size.sp,
+                    lineHeight = (size * 1.55).sp,
+                ),
+        )
+        if (show) article.images.forEach { RemoteImage(it, Modifier.fillMaxWidth()) }
+        article.links
+            .filter { it.toUri().scheme in listOf("https", "nostr") }
+            .forEach { link ->
+                TextButton({ runCatching { uri.openUri(link) } }) { Text(link, maxLines = 2) }
+            }
+    }
+}

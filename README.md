@@ -1,0 +1,29 @@
+# Diakrisis
+
+Diakrisis is an Android Nostr reader for people who contribute by choosing what to read, keep and pass on. It is under development.
+
+Each edition has a last page. Turn through one card at a time, highlight a passage or save an article for later. At the end, “You're caught up” shows what you kept. By default you get up to 25 cards at 07:00 and 19:00 local time. Android may delay background work to conserve battery or wait for a connection. Building early uses the next slot.
+
+Start with a follow pack and no account. A public identity can optionally seed your follows via npub, NIP-05 or Amber. Even “Would boost” is a private shortlist. The app never asks for a secret key, signs events or publishes your actions.
+
+## Privacy
+
+Local actions live in the app's Room database. They are excluded from Android backup. Clearing app data removes them. Page position is used only to resume reading and decide which cards can carry over. Recommendations use explicit actions on this device.
+
+Reading from the network still reveals information. Relays can observe your IP and the public keys and event IDs requested. A NIP-05 lookup contacts the named domain. Remote article images and avatars are off by default. Loading them reveals your request to their hosts. External links leave the reader.
+
+## Development
+
+Use JDK 21, Android SDK Platform 37.0 and Build Tools 37.0.0. Set `ANDROID_HOME` to your SDK root. Minimum supported Android version is API 26.
+
+```sh
+./gradlew testDebugUnitTest lintDebug assembleDebug
+./gradlew clean assembleRelease
+sha256sum app/build/outputs/apk/release/app-release-unsigned.apk
+```
+
+The release APK is unsigned. Compare hashes from clean builds before signing. No release credentials belong in the repository. CI is deferred.
+
+Edit [packs.txt](app/src/main/assets/packs.txt) to curate starter packs. Use one NIP-19 naddr per line. The initial references are drawn from the [NDK follow-pack examples](https://github.com/nostr-dev-kit/ndk/blob/4b86acd13fe3c1284fddcb81a7f0d63e491db64a/svelte/registry/src/routes/(app)/components/follow-pack/%2Bpage.svelte). Pack contents and availability depend on their authors and relays.
+
+See [AGENTS.md](AGENTS.md) for the v1 scope and development rules. Licensed under [GPL-3.0-or-later](LICENSE).
