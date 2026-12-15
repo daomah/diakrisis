@@ -24,7 +24,8 @@ fun List<Pair<String, Int>>.signals() =
     groupBy({ it.first }, { it.second }).mapValues { it.value.max() }
 
 fun recommend(db: Store, events: List<Event>, authors: List<String>, size: Int): List<Card> {
-    val notes = events.filter { it.kind == 1 || it.kind == 30023 }
+    val notes = events.filter { it.standalone() }
+    val eligible = notes.map { it.id }.toSet()
     val ids = notes.filter { it.kind == 30023 }.associate { it.address to it.id }
     val mine =
         db.actions()
@@ -48,7 +49,7 @@ fun recommend(db: Store, events: List<Event>, authors: List<String>, size: Int):
             }
     return edition(
         size,
-        db.slots().map { it.card },
+        db.slots().map { it.card }.filter { it.id in eligible },
         notes.map { Candidate(it.id, it.pubKey, it.createdAt, it.kind == 30023) },
         authors.toSet(),
         mine,

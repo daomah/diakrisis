@@ -4,13 +4,15 @@ Diakrisis is an Android Nostr reader for people who contribute by choosing what 
 
 Each edition has a last page. Turn through one card at a time, highlight a passage or save an article for later. At the end, “You're caught up” shows what you kept. By default you get up to 25 cards at 07:00 and 19:00 local time. Android may delay background work to conserve battery or wait for a connection. Building early uses the next slot.
 
+New editions skip replies. If you saved a reply or have one in an older edition, tap “Show conversation” to read the thread opener and parent when available. Missing context is requested from fallback relays when you tap.
+
 Start with a follow pack and no account. A public identity can optionally seed your follows via npub, NIP-05 or Amber. Even “Would boost” is a private shortlist. The app never asks for a secret key, signs events or publishes your actions.
 
 ## Privacy
 
 Local actions live in the app's Room database. They are excluded from Android backup. Clearing app data removes them. Page position is used only to resume reading and decide which cards can carry over. Recommendations use explicit actions on this device.
 
-Reading from the network still reveals information. Relays can observe your IP and the public keys and event IDs requested. A NIP-05 lookup contacts the named domain. Remote article images and avatars are off by default. Loading them reveals your request to their hosts. External links leave the reader.
+Reading from the network still reveals information. Relays can observe your IP and the public keys and event IDs requested. A NIP-05 lookup contacts the named domain. Remote note images, article images and avatars are off by default. Loading them reveals your request to their hosts. External links leave the reader.
 
 ## Development
 

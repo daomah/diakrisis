@@ -172,4 +172,32 @@ class TestReaderUi {
         ui.setContent { Column { NoteBody(raw, shelf) } }
         ui.onNodeWithText("Quoted note unavailable").assertIsDisplayed()
     }
+
+    @Test
+    fun replyShowsCachedParentAndRemoteMediaRequiresConsent() {
+        val url = "https://cdn.example.org/image.jpg"
+        val reply =
+            Event(
+                "ef".repeat(32),
+                key,
+                3,
+                1,
+                arrayOf(arrayOf("e", id, "", "reply")),
+                "GM.\n$url",
+                "",
+            )
+        ui.setContent {
+            Column {
+                Conversation(reply, shelf)
+                NoteBody(reply.content, shelf)
+            }
+        }
+        ui.onNodeWithText(event.content).assertDoesNotExist()
+        ui.onNodeWithText("Reply · Show conversation").performClick()
+        ui.onNodeWithText("In reply to Max").assertExists()
+        ui.onNodeWithText(event.content).assertExists()
+        ui.onNodeWithText("Load image · cdn.example.org").assertExists()
+        ui.onNodeWithText(url, substring = true).assertDoesNotExist()
+        assertEquals("GM.\n[Image]", shelf.readable(reply.content))
+    }
 }

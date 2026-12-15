@@ -183,13 +183,29 @@ class Relays(private val context: Context, private val store: Store) : AutoClose
             )
     }
 
-    suspend fun importSeed(key: String) {
+    suspend fun importSeed(identity: PublicIdentity): ImportSummary {
+        val key = identity.key
         val urls = outbox(listOf(key))
-        query(urls, listOf(Filter(authors = listOf(key), kinds = listOf(3), limit = 1)))
+        val filters = listOf(Filter(authors = listOf(key), kinds = listOf(3), limit = 1))
+        val routes = (identity.relays.take(1) + urls + identity.relays).distinct()
+        for (batch in routes.chunked(3)) {
+            if (query(batch, filters).isNotEmpty()) break
+        }
         val list =
             store.read().firstOrNull { it.kind == 3 && it.pubKey == key }
-                ?: error("Follow list unavailable")
-        store.insert(list.members().map { Follow(it, "import:kind3") })
+                ?: throw ImportProblem(
+                    "Public key found, but no verified follow list was available. Retry or check fallback relays in Settings."
+                )
+        return store.applySeed(list)
+    }
+
+    suspend fun conversation(ids: List<String>): List<Event> {
+        val targets = ids.filter(pubkeyPattern::matches).distinct().take(2)
+        if (targets.isEmpty()) return emptyList()
+        return query(
+            fallback,
+            listOf(Filter(ids = targets, kinds = listOf(1, 30023), limit = targets.size)),
+        )
     }
 
     // Resolve an entire batch independently of paging, saves and other private actions.

@@ -17,10 +17,8 @@ import androidx.compose.ui.*
 import androidx.compose.ui.text.font.*
 import androidx.compose.ui.unit.*
 import androidx.core.content.edit
-import androidx.core.net.toUri
 import androidx.work.WorkManager
 import com.vitorpamplona.quartz.nip01Core.core.Event
-import com.vitorpamplona.quartz.nip19Bech32.bech32.Bech32
 import com.vitorpamplona.quartz.nip19Bech32.entities.*
 import java.time.*
 import java.time.format.DateTimeFormatter
@@ -81,21 +79,6 @@ fun Store.snapshot(c: Context): Shelf {
     )
 }
 
-fun Context.identity(input: String): String {
-    val key = input.trim()
-    if (key.startsWith("npub1"))
-        return requireNotNull(Bech32.decodeBytesOrNull(key, "npub")?.let { NPub.parse(it)?.hex })
-    require(key.matches(Regex("[A-Za-z0-9._-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}")))
-    val (name, host) = key.split("@")
-    val cached = prefs().getString(key, null)
-    if (cached != null && now() - prefs().getLong("time:$key", 0) < 86400) return cached
-    val data = remoteBytes("https://$host/.well-known/nostr.json?name=$name", 256000)
-    val hex = JSONObject(String(data)).getJSONObject("names").getString(name)
-    require(pubkeyPattern.matches(hex))
-    prefs().edit { putString(key, hex).putLong("time:$key", now()) }
-    return hex
-}
-
 @Composable
 fun App(c: Context) {
     val db = remember { Library.open(c).store() }
@@ -111,7 +94,9 @@ fun App(c: Context) {
     var discoveryJob by remember { mutableStateOf<Job?>(null) }
     var profileJob by remember { mutableStateOf<Job?>(null) }
     var discovering by remember { mutableStateOf(false) }
-    var importing by remember { mutableStateOf(false) }
+    var importPhase by remember { mutableStateOf("") }
+    val importing = importPhase.isNotEmpty()
+    var importMessage by rememberSaveable { mutableStateOf("") }
     var stage by remember { mutableStateOf("") }
     var busy by remember { mutableIntStateOf(0) }
     var status by remember { mutableStateOf("") }
@@ -157,50 +142,63 @@ fun App(c: Context) {
     }
     fun seed(value: String, amber: Boolean = false) {
         if (importing) return
+        discoveryJob?.cancel()
+        profileJob?.cancel()
         scope.launch {
-            importing = true
+            importPhase = if (amber) "Amber connected." else "Checking your public address…"
+            importMessage = ""
             status = ""
             try {
-                withContext(Dispatchers.IO) {
-                    if (amber) require(pubkeyPattern.matches(value) || value.startsWith("npub1"))
-                    val key =
-                        if (amber && pubkeyPattern.matches(value)) value else c.identity(value)
-                    Relays(c, db).use { it.importSeed(key) }
-                }
+                val identity =
+                    withContext(Dispatchers.IO) {
+                        if (amber) PublicIdentity(publicKey(value)) else c.identity(value)
+                    }
+                importPhase = "Looking up your public follow list on relays…"
+                val summary =
+                    withContext(Dispatchers.IO) {
+                        Relays(c, db).use { it.importSeed(identity) }
+                    }
                 refresh()
-                if (state?.issue == null) {
-                    setup = "review"
-                    tab = "Edition"
-                } else status = "Follows imported privately for your next edition."
+                importMessage = summary.description()
+                if (state?.issue != null)
+                    importMessage +=
+                        " Your current edition stays the same. New follows apply to the next one."
+                setup = "review"
+                tab = if (state?.issue == null) "Edition" else "Setup"
+            } catch (e: ImportProblem) {
+                importMessage = e.message.orEmpty()
             } catch (e: Exception) {
                 ensureActive()
-                status =
-                    "Couldn’t import follows. Check the public address and connection, or try packs."
+                importMessage = "Couldn’t finish the import. Check your connection and retry."
             } finally {
-                importing = false
+                importPhase = ""
             }
         }
     }
     val signer =
         rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-            if (it.resultCode == android.app.Activity.RESULT_OK)
-                it.data?.getStringExtra("result")?.let { key -> seed(key, true) }
+            try {
+                seed(amberKey(it.resultCode, it.data), true)
+            } catch (e: ImportProblem) {
+                importMessage = e.message.orEmpty()
+            }
         }
     fun amber() {
-        runCatching {
-            signer.launch(
-                Intent(Intent.ACTION_VIEW, "nostrsigner:".toUri())
-                    .setPackage("com.greenart7c3.nostrsigner")
-                    .putExtra("type", "get_public_key")
-                    .putExtra("permissions", "[]")
-            )
-        }
-            .onFailure {
-                status = "Amber is unavailable. Use your npub or continue without an account."
+        if (importing) return
+        importMessage = ""
+        try {
+            try {
+                signer.launch(amberIntent())
+            } catch (e: ActivityNotFoundException) {
+                signer.launch(amberIntent(offline = true))
             }
+        } catch (e: Exception) {
+            importMessage = "Amber is unavailable. Install Amber or enter your npub."
+        }
     }
     fun build() {
         if (building) return
+        importMessage = ""
         tab = "Edition"
         pack = null
         status = ""
@@ -295,7 +293,13 @@ fun App(c: Context) {
                 }
                 if (status.isNotEmpty()) Text(status)
                 if (building) Text(stage)
-                if (importing) Text("Reading your public follows…")
+                if (importing) Text(importPhase)
+                if (importMessage.isNotEmpty()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(importMessage, Modifier.weight(1f))
+                        TextButton({ importMessage = "" }) { Text("Dismiss") }
+                    }
+                }
                 if (discovering && tab == "Packs") Text("Finding packs and sample notes…")
                 if (shelf == null) return@Column
                 fun act(event: Event, kind: Int, text: String = "", list: String = "Later") =
@@ -361,7 +365,10 @@ fun App(c: Context) {
                                     setup = it
                                     status = ""
                                 },
-                                { tab = "Packs" },
+                                {
+                                    tab = "Packs"
+                                    if (shelf.packs.isEmpty()) discover()
+                                },
                                 ::amber,
                                 { seed(it) },
                                 { if (shelf.issue == null) build() else tab = "Edition" },
@@ -419,6 +426,7 @@ fun App(c: Context) {
                         tabs.forEach { label ->
                             TextButton(
                                 {
+                                    importMessage = ""
                                     tab = label
                                     pack = null
                                 },
@@ -484,7 +492,8 @@ fun Welcome(
                     build,
                     Modifier.fillMaxWidth(),
                     enabled =
-                        !busy && (s.follows.isNotEmpty() || s.packs.isNotEmpty() || s.issue != null),
+                        !busy &&
+                            (s.follows.isNotEmpty() || s.packs.isNotEmpty() || s.issue != null),
                 ) {
                     Text(
                         if (s.issue != null) "Return to current edition"
@@ -535,7 +544,7 @@ fun Welcome(
                     }
                 val samples =
                     s.events.values
-                        .filter { it.kind == 1 }
+                        .filter { it.kind == 1 && it.standalone() }
                         .sortedByDescending { it.createdAt }
                         .take(3)
                 if (samples.isNotEmpty()) Heading("Sample notes")
@@ -724,7 +733,10 @@ fun Pages(
                                         .take(250)
                                 )
                                 Button({ open(event) }) { Text("Read article") }
-                            } else NoteBody(event.content, s)
+                            } else {
+                                Conversation(event, s)
+                                NoteBody(event.content, s)
+                            }
                             NoteActions(event, actions, act)
                             TextButton({ why = !why }) { Text("Why this is here") }
                             if (why) Text(card.why)
@@ -820,7 +832,8 @@ fun Discernment(
             FilterChip(category == name, { category = name }, { Text(name) })
         }
     }
-    Text("${filtered.size} private entries")
+    val count = if (category == "Follows") s.follows.size else filtered.size
+    Text(if (count == 1) "1 private entry" else "$count private entries")
     LazyColumn {
         if (category == "Follows") {
             items(s.follows.toList()) { key ->
@@ -829,7 +842,7 @@ fun Discernment(
                 }
             }
         }
-        if (filtered.isEmpty())
+        if (filtered.isEmpty() && count == 0)
             item {
                 Text(if (category == "Later") "Your reading queue is empty." else "No entries yet.")
             }
@@ -843,7 +856,12 @@ fun Discernment(
             if (a.kind == 30003) Text(a.listName(), fontWeight = FontWeight.Bold)
             if (a.kind == 9802 || a.kind == 7)
                 Text(a.content, style = MaterialTheme.typography.titleMedium)
-            if (note != null) Text(s.readable(note.title.ifBlank { note.content }), maxLines = 6)
+            if (note != null) {
+                Text(s.name(note.pubKey), fontWeight = FontWeight.Bold)
+                Conversation(note, s)
+                if (note.kind == 1) NoteBody(note.content, s)
+                else Text(s.readable(note.title.ifBlank { note.content }), maxLines = 6)
+            }
             Row {
                 if (note?.kind == 30023) TextButton({ open(note) }) { Text("Read") }
                 if (a.kind in listOf(30003, 9802, 7)) TextButton({ edit = !edit }) { Text("Edit") }

@@ -1,6 +1,10 @@
 package org.diakrisis.app
 
+import android.app.Activity
+import android.content.Intent
 import androidx.room.Room
+import com.vitorpamplona.quartz.nip01Core.core.Event
+import com.vitorpamplona.quartz.nip19Bech32.entities.*
 import org.junit.*
 import org.junit.Assert.*
 import org.junit.runner.RunWith
@@ -74,5 +78,97 @@ class TestStorage {
         s.change(listOf("bob"), "manual", true)
         assertEquals("alice", s.follows().single().pubkey)
         assertEquals(2, s.actions().size)
+    }
+
+    private val key = "ab".repeat(32)
+    private val parent = "cd".repeat(32)
+    private val child = "ef".repeat(32)
+
+    @Test
+    fun repliesAreNeitherPagesNorRollovers() {
+        val store = db.store()
+        val root = Event(parent, key, now(), 1, emptyArray(), "Root", "")
+        fun note(vararg tags: Array<String>, text: String = "Reply", kind: Int = 1) =
+            Event(child, key, now(), kind, arrayOf(*tags), text, "")
+        val reply = note(arrayOf("e", parent, "", "reply"))
+        store.replace(Issue(1, 1, 2), listOf(Card(child, "")))
+        assertEquals(
+            listOf(parent),
+            recommend(store, listOf(root, reply), listOf(key), 2).map { it.id },
+        )
+        assertEquals(
+            listOf(key, parent),
+            note(arrayOf("e", key, "", "root"), arrayOf("e", parent, "", "reply")).conversationIds(),
+        )
+        assertFalse(note(arrayOf("e", parent)).standalone())
+        assertTrue(note(arrayOf("e", parent, "", "mention")).standalone())
+        assertTrue(
+            note(arrayOf("e", parent), text = "See nostr:" + NNote.create(parent)).standalone()
+        )
+        assertTrue(note(arrayOf("e", parent), kind = 30023).standalone())
+    }
+
+    @Test
+    fun amberOnlyRequestsPublicKeyAndExplainsMissingResults() {
+        assertEquals(AMBER, amberIntent().`package`)
+        assertEquals("$AMBER.offline", amberIntent(true).`package`)
+        assertEquals("get_public_key", amberIntent().getStringExtra("type"))
+        assertEquals("nostrsigner:", amberIntent().dataString)
+        for (value in listOf(key, NPub.create(key))) assertEquals(
+            key,
+            amberKey(Activity.RESULT_OK, Intent().putExtra("result", value)),
+        )
+        assertThrows(ImportProblem::class.java) { amberKey(Activity.RESULT_CANCELED, null) }
+        assertThrows(ImportProblem::class.java) { amberKey(Activity.RESULT_OK, null) }
+        assertThrows(ImportProblem::class.java) {
+            amberKey(
+                Activity.RESULT_OK,
+                Intent().putExtra("rejected", true).putExtra("result", key),
+            )
+        }
+    }
+
+    @Test
+    fun resolvesAndCachesPublicIdentityAndHints() {
+        val app = RuntimeEnvironment.getApplication()
+        val expected = PublicIdentity(key, listOf("wss://relay.example.org"))
+        assertEquals(
+            expected,
+            app.identity("@Reader@Example.org") { url, _ ->
+                assertEquals("https://example.org/.well-known/nostr.json?name=reader", url)
+                """{"names":{"reader":"$key"},"relays":{"$key":["http://bad","wss://relay.example.org"]}}"""
+                    .toByteArray()
+            },
+        )
+        assertEquals(
+            expected,
+            app.identity("reader@example.org") { _, _ -> error("Unexpected network") },
+        )
+        assertEquals(
+            key,
+            app.identity("example.org") { _, _ -> """{"names":{"_":"$key"}}""".toByteArray() }.key,
+        )
+        assertThrows(ImportProblem::class.java) {
+            app.identity("missing@example.org") { _, _ -> "{}".toByteArray() }
+        }
+    }
+
+    @Test
+    fun importOnlyAddsNewFollows() {
+        val store = db.store()
+        store.insert(listOf(Follow(key, "manual")))
+        val list =
+            Event(
+                child,
+                key,
+                1,
+                3,
+                arrayOf(arrayOf("p", key), arrayOf("p", parent), arrayOf("p", parent)),
+                "",
+                "",
+            )
+        assertEquals(ImportSummary(2, 1), store.applySeed(list))
+        assertEquals(ImportSummary(2, 0), store.applySeed(list))
+        assertEquals("manual", store.follows().single { it.pubkey == key }.source)
     }
 }

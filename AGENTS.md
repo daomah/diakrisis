@@ -47,6 +47,7 @@ Store every action locally as an unsigned template with original created_at. No 
 
 ## Editions
 
+- Choose standalone notes and articles for edition pages. Exclude replies from new pages and rollover. Offer conversation context on existing and saved replies.
 - Default to 25 items at 07:00 and 19:00 local time. Make size and schedule configurable. Build fixed batches at scheduled times. An explicit early build consumes the next scheduled slot. Allow at most one edition ahead and never rebuild that slot at its scheduled time. Opening between slots returns to the current edition or end screen.
 - Page through one card at a time. Paging past a card marks it seen without manual confirmation. Only never-reached cards roll over, once, ahead of new items within the size limit. A reached card cannot roll over even if the reader stops there. Keep position out of scoring.
 - Aim for about 15% window items with a subtle marker. End with “You're caught up” and an edition recap of saves, highlights and reactions. No further page, recommendations or invitations to keep reading.

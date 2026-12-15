@@ -7,6 +7,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.*
 import androidx.compose.ui.unit.*
+import androidx.core.net.toUri
 import com.vitorpamplona.quartz.nip19Bech32.bech32.Bech32
 import com.vitorpamplona.quartz.nip19Bech32.entities.*
 
@@ -36,8 +37,14 @@ private fun decode(match: MatchResult): Reference? = runCatching {
 
 fun references(source: String) = token.findAll(source).take(64).mapNotNull(::decode).toList()
 
-fun Shelf.readable(source: String): String =
-    token.replace(source) { m ->
+private val imageUrl =
+    Regex(
+        """https://[^\s<>]+?\.(?:jpe?g|png|webp|gif)(?:\?[^\s<>]*)?(?=$|[\s,.)!?])""",
+        RegexOption.IGNORE_CASE,
+    )
+
+fun Shelf.readable(source: String, compactImages: Boolean = true): String =
+    token.replace(if (compactImages) imageUrl.replace(source, "[Image]") else source) { m ->
         val ref = decode(m) ?: return@replace m.value
         if (ref.profile) "@" + name(ref.hex)
         else events[ref.hex]?.let { "↳ " + name(it.pubKey) } ?: "↳ Quoted note"
@@ -54,7 +61,7 @@ fun NoteBody(source: String, s: Shelf) {
                 }
                 .toList()
         }
-    fun prose(value: String): String = s.readable(value).trim()
+    fun prose(value: String): String = s.readable(value, compactImages = false).trim()
     var offset = 0
     parts.forEach { (range, id) ->
         val before = prose(source.substring(offset, range.first))
@@ -75,7 +82,7 @@ fun NoteBody(source: String, s: Shelf) {
                     fontWeight = FontWeight.Bold,
                 )
                 Text(
-                    prose(quote.title.ifBlank { quote.content }),
+                    s.readable(quote.title.ifBlank { quote.content }),
                     fontSize = 17.sp,
                     lineHeight = 25.sp,
                     fontFamily = FontFamily.Serif,
@@ -90,5 +97,23 @@ fun NoteBody(source: String, s: Shelf) {
 
 @Composable
 private fun Prose(text: String) {
-    Text(text, fontSize = 20.sp, lineHeight = 30.sp, fontFamily = FontFamily.Serif)
+    @Composable
+    fun paragraph(value: String) {
+        if (value.isNotBlank())
+            Text(value.trim(), fontSize = 20.sp, lineHeight = 30.sp, fontFamily = FontFamily.Serif)
+    }
+    var start = 0
+    for (match in imageUrl.findAll(text)) {
+        paragraph(text.substring(start, match.range.first))
+        val url = match.value
+        key(url, match.range.first) {
+            var load by remember { mutableStateOf(false) }
+            val host = url.toUri().host.orEmpty()
+            val label = if (host.length > 32) "…" + host.takeLast(31) else host
+            if (load) RemoteImage(url, Modifier.fillMaxWidth(), showStatus = true)
+            else TextButton({ load = true }) { Text("Load image · $label") }
+        }
+        start = match.range.last + 1
+    }
+    paragraph(text.substring(start))
 }

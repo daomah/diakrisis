@@ -104,9 +104,11 @@ fun remoteBytes(url: String, limit: Int): ByteArray {
 }
 
 @Composable
-fun RemoteImage(url: String, modifier: Modifier) {
+fun RemoteImage(url: String, modifier: Modifier, showStatus: Boolean = false) {
+    var attempt by remember(url) { mutableIntStateOf(0) }
+    var finished by remember(url, attempt) { mutableStateOf(false) }
     val image by
-        produceState<ImageBitmap?>(null, url) {
+        produceState<ImageBitmap?>(null, url, attempt) {
             value =
                 withContext(Dispatchers.IO) {
                     runCatching {
@@ -121,8 +123,13 @@ fun RemoteImage(url: String, modifier: Modifier) {
                     }
                         .getOrNull()
                 }
+            finished = true
         }
     image?.let { Image(it, "Remote image", modifier) }
+        ?: if (showStatus) {
+            if (!finished) Text("Loading image…")
+            else TextButton({ attempt++ }) { Text("Image unavailable · Retry") }
+        } else Unit
 }
 
 data class Article(val body: AnnotatedString, val images: List<String>, val links: List<String>)
