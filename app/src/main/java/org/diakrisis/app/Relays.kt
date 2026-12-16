@@ -50,6 +50,28 @@ fun Event.members() = values("p").distinct().filter(pubkeyPattern::matches)
 
 fun Store.read() = events().mapNotNull { Event.fromJsonOrNull(it.json) }.latest()
 
+// Fit three batches of three 80-author filters per kind into bounded REQs.
+// Advance the starting point even when a full follow list fits, to vary relay coverage.
+fun authorBatches(people: List<String>, offset: Int): List<List<String>> {
+    if (people.isEmpty()) return emptyList()
+    val start = offset.mod(people.size)
+    return List(minOf(720, people.size)) { people[(start + it) % people.size] }.chunked(240)
+}
+
+fun postFilters(batch: List<String>): List<Filter> {
+    val groups = batch.chunked(80)
+    return groups.flatMap { keys ->
+        listOf(
+            Filter(authors = keys, kinds = listOf(1), limit = 90 / groups.size),
+            Filter(authors = keys, kinds = listOf(30023), limit = 30 / groups.size),
+            Filter(authors = keys, kinds = listOf(3), limit = 60 / groups.size),
+        )
+    }
+}
+
+fun seedFilters(key: String) =
+    listOf(3, 10002).map { Filter(authors = listOf(key), kinds = listOf(it), limit = 1) }
+
 // One pool per operation, three parallel subscriptions, 24 total REQs at most.
 class Relays(private val context: Context, private val store: Store) : AutoCloseable {
     companion object {
@@ -82,16 +104,17 @@ class Relays(private val context: Context, private val store: Store) : AutoClose
     override fun close() = client.close()
 
     private suspend fun query(urls: List<String>, filters: List<Filter>): List<Event> =
+        request(urls.distinct().filter { available(it) }.take(3).map { it to filters })
+
+    private fun available(url: String) = url.isRelay() && url.trimEnd('/') !in blocked
+
+    private suspend fun request(requests: List<Pair<String, List<Filter>>>): List<Event> =
         coroutineScope {
-            if (filters.isEmpty()) return@coroutineScope emptyList()
             val selected =
-                urls
-                    .distinct()
-                    .filter { it.isRelay() && it.trimEnd('/') !in blocked }
-                    .take(minOf(3, budget))
+                requests.filter { it.second.isNotEmpty() && available(it.first) }.take(budget)
             budget -= selected.size
             selected
-                .map { url ->
+                .map { (url, filters) ->
                     async(Dispatchers.IO) {
                         var batch = emptyList<Event>()
                         try {
@@ -125,11 +148,16 @@ class Relays(private val context: Context, private val store: Store) : AutoClose
         if (authors.isEmpty()) return fallback
         query(
             fallback,
-            listOf(Filter(authors = authors, kinds = listOf(10002), limit = authors.size)),
+            authors.chunked(80).map {
+                Filter(authors = it, kinds = listOf(10002), limit = it.size)
+            },
         )
+        return routes(authors, store.read())
+    }
+
+    private fun routes(authors: List<String>, events: List<Event>): List<String> {
         val writes =
-            store
-                .read()
+            events
                 .filter { it.kind == 10002 && it.pubKey in authors }
                 .flatMap { e ->
                     e.tags
@@ -185,14 +213,21 @@ class Relays(private val context: Context, private val store: Store) : AutoClose
 
     suspend fun importSeed(identity: PublicIdentity): ImportSummary {
         val key = identity.key
-        val urls = outbox(listOf(key))
-        val filters = listOf(Filter(authors = listOf(key), kinds = listOf(3), limit = 1))
-        val routes = (identity.relays.take(1) + urls + identity.relays).distinct()
-        for (batch in routes.chunked(3)) {
-            if (query(batch, filters).isNotEmpty()) break
+        // A single REQ can resolve both records on a fallback or NIP-05 relay.
+        val first = (identity.relays.take(1) + fallback).distinct().take(3)
+        val found = query(first, seedFilters(key))
+        val cached = store.read()
+        if (found.none { it.kind == 3 }) {
+            val remaining =
+                (routes(listOf(key), cached) + identity.relays).distinct() - first.toSet()
+            for (batch in remaining.chunked(3)) {
+                if (query(batch, seedFilters(key)).any { it.kind == 3 }) break
+            }
         }
         val list =
-            store.read().firstOrNull { it.kind == 3 && it.pubKey == key }
+            (if (found.any { it.kind == 3 }) cached else store.read()).firstOrNull {
+                it.kind == 3 && it.pubKey == key
+            }
                 ?: throw ImportProblem(
                     "Public key found, but no verified follow list was available. Retry or check fallback relays in Settings."
                 )
@@ -240,25 +275,36 @@ class Relays(private val context: Context, private val store: Store) : AutoClose
     }
 
     suspend fun fetch(people: List<String>, first: Boolean) {
-        if (people.isEmpty()) return
-        val authors = people.take(100)
+        if (people.isEmpty() || fallback.isEmpty()) return
+        val batches = authorBatches(people, context.prefs().getInt("sourceOffset", 0))
+        val authors = batches.flatten()
         val urls = outbox(authors)
-        query(
-            urls,
-            listOf(
-                Filter(authors = authors, kinds = listOf(3), limit = 60),
-                Filter(authors = authors, kinds = listOf(1), limit = 90),
-                Filter(authors = authors, kinds = listOf(30023), limit = 30),
-            ),
-        )
+        val directory = store.read().filter { it.kind == 10002 }
+        // Give every batch a first attempt before retrying on a second relay.
+        val plans = batches.mapIndexed { index, batch ->
+            val preferred = routes(batch, directory).filterNot { it in fallback }
+            val backups =
+                fallback.drop(index % fallback.size) + fallback.take(index % fallback.size)
+            val destinations =
+                (preferred.take(1) + backups + preferred.drop(1)).distinct().filter(::available)
+            val filters = postFilters(batch)
+            destinations.take(if (batches.size == 1) 3 else 2).map { it to filters }
+        }
+        request((0..2).flatMap { i -> plans.mapNotNull { it.getOrNull(i) } })
         // Direct follows are enough for a cold start.
         if (first && store.actions().none { it.kind in weights }) return
         val second = store.read().secondDegree(authors)
         val curators = authors + second
         val activity =
             query(
-                if (second.isEmpty()) urls else outbox(second),
-                listOf(Filter(authors = curators, kinds = weights.keys.toList(), limit = 150)),
+                if (second.isEmpty()) urls else (urls.take(1) + outbox(second) + urls).distinct(),
+                curators.chunked(80).map {
+                    Filter(
+                        authors = it,
+                        kinds = weights.keys.toList(),
+                        limit = 150 / ((curators.size + 79) / 80),
+                    )
+                },
             )
         // Resolve public references independently of the reader's private scores.
         val ids =

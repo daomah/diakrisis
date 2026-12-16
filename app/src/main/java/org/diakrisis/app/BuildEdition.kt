@@ -149,6 +149,13 @@ class BuildEdition(private val context: Context, params: WorkerParameters) :
                     }
                     if (store.current()?.scheduled != slot) Result.failure()
                     else {
+                        val advance = if (authors.size > 720) 720 else 79
+                        prefs.edit {
+                            putInt(
+                                "sourceOffset",
+                                (prefs.getInt("sourceOffset", 0) + advance).mod(authors.size),
+                            )
+                        }
                         if (timed == 0L) context.plan()
                         setProgress(workDataOf("stage" to "Loading names and quoted notes…"))
                         withTimeoutOrNull(12000L) {

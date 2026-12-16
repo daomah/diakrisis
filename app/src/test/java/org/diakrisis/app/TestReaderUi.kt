@@ -95,7 +95,7 @@ class TestReaderUi {
     fun noteControlsAreLabeledAndSaveWorks() {
         var saved = ""
         ui.setContent {
-            Column { NoteActions(event, emptyList()) { _, _, _, list -> saved = list } }
+            Column { NoteActions(event, emptyList(), {}) { _, _, _, list -> saved = list } }
         }
         ui.onNodeWithText("React", substring = true).assertIsDisplayed()
         ui.onNodeWithText("Would boost").assertIsDisplayed()
@@ -139,7 +139,7 @@ class TestReaderUi {
                 cards = listOf(Card(id, "From follows", seen = true)),
                 actions = actions,
             )
-        ui.setContent { Pages(end, {}, {}, { _, _, _, _ -> }) }
+        ui.setContent { Pages(end, {}, {}, { _, _, _, _ -> }, {}) }
         ui.onNodeWithText("You're caught up").assertIsDisplayed()
         ui.onNodeWithText("Saved to Later", substring = true).assertIsDisplayed()
         ui.onNodeWithText("Would boost", substring = true).assertIsDisplayed()
@@ -199,5 +199,64 @@ class TestReaderUi {
         ui.onNodeWithText("Load image · cdn.example.org").assertExists()
         ui.onNodeWithText(url, substring = true).assertDoesNotExist()
         assertEquals("GM.\n[Image]", shelf.readable(reply.content))
+    }
+
+    @Test
+    fun undoTargetsIndividualPrivateEntries() {
+        val actions =
+            listOf(
+                template(event, 7, "❤", 42),
+                template(event, 6, "", 42),
+                template(event, 30003, "", 42),
+            )
+        val removed = mutableListOf<LocalAction>()
+        ui.setContent {
+            var current by remember { mutableStateOf(actions) }
+            Column {
+                NoteActions(
+                    event,
+                    current,
+                    {
+                        removed.add(it)
+                        current = current - it
+                    },
+                ) { _, _, _, _ ->
+                }
+            }
+        }
+        ui.onNodeWithText("Undo boost").performClick()
+        ui.onNodeWithText("Would boost").assertExists()
+        ui.onNodeWithText("Undo save").performClick()
+        ui.onNodeWithText("Undo ❤").performClick()
+        ui.runOnIdle { assertEquals(listOf(6, 30003, 7), removed.map { it.kind }) }
+    }
+
+    @Test
+    fun laterAndCustomListsAreSeparate() {
+        val saved =
+            shelf.copy(
+                actions =
+                    listOf(
+                        template(event, 30003, "", 42),
+                        template(event, 30003, "", 42, "Research"),
+                    )
+            )
+        ui.setContent { Column { Discernment(saved, {}, {}, {}, { _, _, _ -> }) } }
+        ui.onNodeWithText("1 private entry").assertExists()
+        ui.onNodeWithText("Research").assertDoesNotExist()
+        ui.onNodeWithText("Lists").performClick()
+        ui.onNodeWithText("1 private entry").assertExists()
+        ui.onNodeWithText("Research").assertExists()
+    }
+
+    @Test
+    fun importFeedbackDistinguishesResults() {
+        ui.setContent {
+            var success by remember { mutableStateOf(false) }
+            ImportNotice(success, "Details") { success = true }
+        }
+        ui.onNodeWithText("Import failed").assertIsDisplayed()
+        ui.onNodeWithText("Dismiss").performClick()
+        ui.onNodeWithText("Import complete").assertIsDisplayed()
     }
 }

@@ -84,7 +84,7 @@ fun App(c: Context) {
     val db = remember { Library.open(c).store() }
     val scope = rememberCoroutineScope()
     var state by remember { mutableStateOf<Shelf?>(null) }
-    var tab by rememberSaveable { mutableStateOf("Edition") }
+    var tab by rememberSaveable { mutableStateOf("Reading") }
     var pack by remember { mutableStateOf<Event?>(null) }
     var open by remember { mutableStateOf<Event?>(null) }
     var setup by rememberSaveable { mutableStateOf("choose") }
@@ -96,6 +96,7 @@ fun App(c: Context) {
     var discovering by remember { mutableStateOf(false) }
     var importPhase by remember { mutableStateOf("") }
     val importing = importPhase.isNotEmpty()
+    var importSuccess by rememberSaveable { mutableStateOf(false) }
     var importMessage by rememberSaveable { mutableStateOf("") }
     var stage by remember { mutableStateOf("") }
     var busy by remember { mutableIntStateOf(0) }
@@ -159,16 +160,19 @@ fun App(c: Context) {
                         Relays(c, db).use { it.importSeed(identity) }
                     }
                 refresh()
+                importSuccess = true
                 importMessage = summary.description()
                 if (state?.issue != null)
                     importMessage +=
                         " Your current edition stays the same. New follows apply to the next one."
                 setup = "review"
-                tab = if (state?.issue == null) "Edition" else "Setup"
+                tab = if (state?.issue == null) "Reading" else "Setup"
             } catch (e: ImportProblem) {
+                importSuccess = false
                 importMessage = e.message.orEmpty()
             } catch (e: Exception) {
                 ensureActive()
+                importSuccess = false
                 importMessage = "Couldn’t finish the import. Check your connection and retry."
             } finally {
                 importPhase = ""
@@ -180,6 +184,7 @@ fun App(c: Context) {
             try {
                 seed(amberKey(it.resultCode, it.data), true)
             } catch (e: ImportProblem) {
+                importSuccess = false
                 importMessage = e.message.orEmpty()
             }
         }
@@ -193,13 +198,15 @@ fun App(c: Context) {
                 signer.launch(amberIntent(offline = true))
             }
         } catch (e: Exception) {
-            importMessage = "Amber is unavailable. Install Amber or enter your npub."
+            importSuccess = false
+            importMessage =
+                "Amber is unavailable. Check that Amber and Diakrisis are in the same Android profile, or enter your npub."
         }
     }
     fun build() {
         if (building) return
         importMessage = ""
-        tab = "Edition"
+        tab = "Reading"
         pack = null
         status = ""
         discoveryJob?.cancel()
@@ -259,19 +266,19 @@ fun App(c: Context) {
         }
     }
     val shelf = state
-    val tabs = listOf("Edition", "Packs", "My discernment", "Settings")
+    val tabs = listOf("Reading", "Packs", "Library", "Settings")
     fun back() {
         when {
             open != null -> open = null
             pack != null -> pack = null
-            tab != "Edition" -> tab = "Edition"
+            tab != "Reading" -> tab = "Reading"
             else -> setup = "choose"
         }
     }
     BackHandler(
         open != null ||
             pack != null ||
-            tab != "Edition" ||
+            tab != "Reading" ||
             (shelf?.issue == null && setup != "choose")
     ) {
         back()
@@ -280,7 +287,7 @@ fun App(c: Context) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Column(Modifier.safeDrawingPadding().imePadding().padding(horizontal = 16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (open != null || pack != null || (shelf?.issue == null && tab != "Edition"))
+                    if (open != null || pack != null || (shelf?.issue == null && tab != "Reading"))
                         TextButton({ back() }) { Text("‹ Back") }
                     Text(
                         "Diakrisis",
@@ -295,10 +302,7 @@ fun App(c: Context) {
                 if (building) Text(stage)
                 if (importing) Text(importPhase)
                 if (importMessage.isNotEmpty()) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(importMessage, Modifier.weight(1f))
-                        TextButton({ importMessage = "" }) { Text("Dismiss") }
-                    }
+                    ImportNotice(importSuccess, importMessage) { importMessage = "" }
                 }
                 if (discovering && tab == "Packs") Text("Finding packs and sample notes…")
                 if (shelf == null) return@Column
@@ -349,7 +353,7 @@ fun App(c: Context) {
                                     setup = "choose"
                                 },
                             )
-                        tab == "My discernment" ->
+                        tab == "Library" ->
                             Discernment(
                                 shelf,
                                 { open = it },
@@ -371,7 +375,7 @@ fun App(c: Context) {
                                 },
                                 ::amber,
                                 { seed(it) },
-                                { if (shelf.issue == null) build() else tab = "Edition" },
+                                { if (shelf.issue == null) build() else tab = "Reading" },
                                 building || importing,
                                 { act(it, 7, "❤") },
                                 { follow(listOf(it), "manual", false) },
@@ -397,6 +401,7 @@ fun App(c: Context) {
                                 },
                                 { open = it },
                                 ::act,
+                                { action -> runTask { delete(action) } },
                             )
                     }
                 }
@@ -408,7 +413,7 @@ fun App(c: Context) {
                     Button(
                         {
                             pack = null
-                            tab = "Edition"
+                            tab = "Reading"
                             setup = "review"
                         },
                         Modifier.fillMaxWidth(),
@@ -453,6 +458,31 @@ fun App(c: Context) {
 @Composable
 fun Heading(title: String) {
     Text(title, Modifier.padding(vertical = 10.dp), style = MaterialTheme.typography.titleLarge)
+}
+
+@Composable
+fun ImportNotice(success: Boolean, message: String, dismiss: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val accent = if (success) colors.primary else colors.error
+    Surface(
+        Modifier.fillMaxWidth().padding(bottom = 10.dp),
+        shape = MaterialTheme.shapes.medium,
+        color = accent.copy(alpha = 0.10f),
+        contentColor = colors.onSurface,
+        border = BorderStroke(1.dp, accent),
+    ) {
+        Column(Modifier.padding(horizontal = 14.dp).padding(bottom = 12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    if (success) "Import complete" else "Import failed",
+                    Modifier.weight(1f),
+                    fontWeight = FontWeight.Bold,
+                )
+                TextButton(dismiss) { Text("Dismiss") }
+            }
+            Text(message, style = MaterialTheme.typography.bodyMedium)
+        }
+    }
 }
 
 @Composable
@@ -642,6 +672,7 @@ fun Pages(
     reach: (Int) -> Unit,
     open: (Event) -> Unit,
     act: (Event, Int, String, String) -> Unit,
+    remove: (LocalAction) -> Unit,
 ) {
     val issue = requireNotNull(s.issue)
     key(issue.scheduled) {
@@ -737,7 +768,7 @@ fun Pages(
                                 Conversation(event, s)
                                 NoteBody(event.content, s)
                             }
-                            NoteActions(event, actions, act)
+                            NoteActions(event, actions, remove, act)
                             TextButton({ why = !why }) { Text("Why this is here") }
                             if (why) Text(card.why)
                         }
@@ -752,25 +783,42 @@ fun Pages(
 fun NoteActions(
     event: Event,
     actions: List<LocalAction>,
+    remove: (LocalAction) -> Unit,
     act: (Event, Int, String, String) -> Unit,
 ) {
     var choose by remember(event.id) { mutableStateOf(false) }
     var list by remember(event.id) { mutableStateOf("Later") }
-    val saved = actions.filter { it.kind == 30003 }.map { it.listName() }
+    val saves = actions.filter { it.kind == 30003 }
+    val saved = saves.map { it.listName() }
     val reaction = actions.firstOrNull { it.kind == 7 }
-    val boost = actions.any { it.kind == 6 || it.kind == 16 }
+    val boost = actions.firstOrNull { it.kind == 6 || it.kind == 16 }
     HorizontalDivider()
-    Text("Private actions", style = MaterialTheme.typography.titleMedium)
-    Text("Only you can see these in My discernment.", style = MaterialTheme.typography.bodyMedium)
     FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalArrangement = Arrangement.Center,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        if (reaction == null) Act("React  ♥") { act(event, 7, "❤", "") }
-        else Text("Reacted " + reaction.content, Modifier.padding(vertical = 12.dp))
-        Act(if (saved.isEmpty()) "Save to list" else "Save to another list") { choose = !choose }
+        if (reaction == null) Act("React ♥") { act(event, 7, "❤", "") }
+        else
+            OutlinedButton({ remove(reaction) }, contentPadding = actionPadding) {
+                Text("Undo " + reaction.content)
+            }
+        Act(if (saved.isEmpty()) "Save to list" else "Add to list") { choose = !choose }
+        OutlinedButton(
+            {
+                if (boost == null) act(event, if (event.kind == 1) 6 else 16, "", "")
+                else remove(boost)
+            },
+            contentPadding = actionPadding,
+        ) {
+            Text(if (boost == null) "Would boost" else "Undo boost")
+        }
     }
-    if (saved.isNotEmpty()) Text("Saved to " + saved.distinct().joinToString())
+    saves.forEach { item ->
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Saved to " + item.listName(), Modifier.weight(1f))
+            TextButton({ remove(item) }) { Text("Undo save") }
+        }
+    }
     if (choose) {
         OutlinedTextField(
             list,
@@ -792,14 +840,9 @@ fun NoteActions(
             TextButton({ choose = false }) { Text("Cancel") }
         }
     }
-    if (boost) Text("On your Would boost shortlist")
-    else
-        OutlinedButton({ act(event, if (event.kind == 1) 6 else 16, "", "") }) {
-            Text("Would boost")
-        }
     Text(
-        "A shortlist of notes you’d share. Nothing is reposted.",
-        style = MaterialTheme.typography.bodyMedium,
+        "Private in Library. Would boost keeps a shortlist without reposting.",
+        style = MaterialTheme.typography.bodySmall,
     )
 }
 
@@ -819,14 +862,14 @@ fun Discernment(
         s.actions.filter {
             when (category) {
                 "Later" -> it.kind == 30003 && it.listName() == "Later"
-                "Lists" -> it.kind == 30003
+                "Lists" -> it.kind == 30003 && it.listName() != "Later"
                 "Highlights" -> it.kind == 9802
                 "Would boost" -> it.kind == 6 || it.kind == 16
                 "Reactions" -> it.kind == 7
                 else -> it.kind == 30000
             }
         }
-    Heading("My discernment")
+    Heading("Library")
     Row(Modifier.horizontalScroll(rememberScrollState())) {
         categories.forEach { name ->
             FilterChip(category == name, { category = name }, { Text(name) })
@@ -844,7 +887,13 @@ fun Discernment(
         }
         if (filtered.isEmpty() && count == 0)
             item {
-                Text(if (category == "Later") "Your reading queue is empty." else "No entries yet.")
+                Text(
+                    when (category) {
+                        "Later" -> "Your reading queue is empty."
+                        "Lists" -> "Save to a named list to see it here. Later has its own tab."
+                        else -> "No entries yet."
+                    }
+                )
             }
         items(filtered, key = { it.localId }) { a ->
             val note = s.events[a.target]
@@ -853,7 +902,7 @@ fun Discernment(
                 remember(a) { mutableStateOf(if (a.kind == 30003) a.listName() else a.content) }
             HorizontalDivider()
             if (a.kind == 30000) Text(a.source + " · " + a.target.take(16))
-            if (a.kind == 30003) Text(a.listName(), fontWeight = FontWeight.Bold)
+            if (category == "Lists") Text(a.listName(), fontWeight = FontWeight.Bold)
             if (a.kind == 9802 || a.kind == 7)
                 Text(a.content, style = MaterialTheme.typography.titleMedium)
             if (note != null) {
@@ -918,7 +967,8 @@ fun Settings(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         OutlinedButton(setup) { Text("Revisit reading setup") }
-        Heading("Editions")
+        Heading("Reading schedule")
+        Text("Each edition is a fixed set of notes and articles.")
         if (current != null) {
             Text("Building early uses your next scheduled edition.")
             Button(build, enabled = current <= now()) { Text("Build next edition early") }

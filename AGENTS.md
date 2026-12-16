@@ -36,7 +36,7 @@ Give packs a top-level tab. Bundle a small maintainer-curated file of naddr refe
 
 ## Private curation
 
-Store every action locally as an unsigned template with original created_at. No action makes a network write. In “My discernment” let users view, edit and delete all private actions, including local follows and unfollows. “Would boost” is the private shortlist for sharing and the first publication option planned for v2.
+Store every action locally as an unsigned template with original created_at. No action makes a network write. In “Library” let users view, edit and delete all private actions, including local follows and unfollows. “Would boost” is the private shortlist for sharing and the first publication option planned for v2.
 
 | Action | Event shape | Weight |
 | --- | --- | --- |
@@ -54,7 +54,7 @@ Store every action locally as an unsigned template with original created_at. No 
 
 ## Reader and media
 
-Treat NIP-23 articles (30023) as first-class edition items. Render Markdown headings, lists, block quotes, links, images and nostr: references. Offer adjustable type, no counts in the reader and text selection for private 9802 highlights with the article address in an a tag and quoted text. Restore highlights on reopening and include them in My discernment. Give the finite save-for-later queue a count and an empty state.
+Treat NIP-23 articles (30023) as first-class edition items. Render Markdown headings, lists, block quotes, links, images and nostr: references. Offer adjustable type, no counts in the reader and text selection for private 9802 highlights with the article address in an a tag and quoted text. Restore highlights on reopening and include them in Library. Give the finite save-for-later queue a count and an empty state.
 
 Cache edition contents including article text for offline reading. No automatic requests to remote media hosts. Require a “Load images” tap per article. Generate default avatar placeholders from pubkeys and provide explicit opt-in for remote avatars.
 

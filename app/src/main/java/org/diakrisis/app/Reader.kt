@@ -70,6 +70,7 @@ object Ink {
 fun Act(label: String, action: () -> Unit) {
     FilledTonalButton(
         onClick = action,
+        contentPadding = actionPadding,
         colors =
             ButtonDefaults.filledTonalButtonColors(
                 containerColor = Ink.halo,
@@ -158,6 +159,7 @@ fun markdown(source: String, quotes: List<String>, size: Int): Article {
                 is org.commonmark.node.Image -> {
                     images.add(node.destination)
                     append("[Image] ")
+                    addStringAnnotation("image", node.destination, start, length)
                 }
                 is Link -> links.add(node.destination)
             }
@@ -206,15 +208,24 @@ fun markdown(source: String, quotes: List<String>, size: Int): Article {
 fun Reader(event: Event, quotes: List<String>, highlight: (String) -> Unit) {
     var size by remember { mutableIntStateOf(19) }
     var show by remember(event.id) { mutableStateOf(false) }
+    var active by remember(event.id) { mutableIntStateOf(0) }
     var selection by remember(event.id) { mutableStateOf(TextRange.Zero) }
     val article = remember(event.id, quotes, size) { markdown(event.content, quotes, size) }
     val uri = androidx.compose.ui.platform.LocalUriHandler.current
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         TextButton({ size = maxOf(14, size - 2) }) { Text("A−") }
         TextButton({ size = minOf(36, size + 2) }) { Text("A+") }
-        if (!selection.collapsed)
+        if (selection.collapsed)
+            Text(
+                "Select text to highlight",
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.align(androidx.compose.ui.Alignment.CenterVertically),
+            )
+        else
             Act("Highlight") {
-                highlight(article.body.text.substring(selection.min, selection.max))
+                highlight(
+                    article.body.text.substring(active + selection.min, active + selection.max)
+                )
                 selection = TextRange.Zero
             }
     }
@@ -222,20 +233,39 @@ fun Reader(event: Event, quotes: List<String>, highlight: (String) -> Unit) {
         Text(event.title, style = MaterialTheme.typography.headlineMedium, color = Ink.lamb)
         if (article.images.isNotEmpty() && !show)
             TextButton({ show = true }) { Text("Load images") }
-        BasicTextField(
-            TextFieldValue(article.body, selection),
-            { selection = it.selection },
-            Modifier.fillMaxWidth().padding(vertical = 16.dp),
-            readOnly = true,
-            textStyle =
-                TextStyle(
-                    color = Ink.lamb,
-                    fontFamily = FontFamily.Serif,
-                    fontSize = size.sp,
-                    lineHeight = (size * 1.55).sp,
-                ),
-        )
-        if (show) article.images.forEach { RemoteImage(it, Modifier.fillMaxWidth()) }
+        val body = article.body
+        @Composable
+        fun passage(start: Int, end: Int) {
+            if (start >= end) return
+            val part = body.subSequence(start, end)
+            if (part.text.isBlank()) return
+            BasicTextField(
+                TextFieldValue(part, if (active == start) selection else TextRange.Zero),
+                {
+                    active = start
+                    selection = it.selection
+                },
+                Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                readOnly = true,
+                textStyle =
+                    TextStyle(
+                        color = Ink.lamb,
+                        fontFamily = FontFamily.Serif,
+                        fontSize = size.sp,
+                        lineHeight = (size * 1.55).sp,
+                    ),
+            )
+        }
+        var offset = 0
+        for (image in body.getStringAnnotations("image", 0, body.length)) {
+            passage(offset, image.start)
+            key(image.start, image.item) {
+                if (show) RemoteImage(image.item, Modifier.fillMaxWidth(), showStatus = true)
+                else TextButton({ show = true }) { Text("Load article images") }
+            }
+            offset = image.end
+        }
+        passage(offset, body.length)
         article.links
             .filter { it.toUri().scheme in listOf("https", "nostr") }
             .forEach { link ->
@@ -243,3 +273,5 @@ fun Reader(event: Event, quotes: List<String>, highlight: (String) -> Unit) {
             }
     }
 }
+
+val actionPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)

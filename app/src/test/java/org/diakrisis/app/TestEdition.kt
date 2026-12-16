@@ -130,4 +130,53 @@ class TestEdition {
         assertTrue(article.body.text.contains("Heading"))
         assertTrue("nostr:npub1abc" in article.links)
     }
+
+    @Test
+    fun readsBeyondTheFirstHundredAndRotatesLargeLists() {
+        val people = (1..1500).map { it.toString(16).padStart(64, '0') }
+        val sample = people.take(669)
+        val batches = authorBatches(sample, 0)
+        assertEquals(3, batches.size)
+        assertEquals(sample, batches.flatten())
+        for (kind in listOf(1, 3, 30023)) {
+            val queried =
+                batches
+                    .flatMap(::postFilters)
+                    .filter { it.kinds == listOf(kind) }
+                    .flatMap { it.authors.orEmpty() }
+            assertEquals(sample, queried)
+        }
+        assertEquals(sample.toSet(), authorBatches(sample, 79).flatten().toSet())
+        assertEquals(
+            people.toSet(),
+            listOf(0, 720, 1440).flatMap { authorBatches(people, it).flatten() }.toSet(),
+        )
+        assertEquals(720, authorBatches(people, 0).flatten().size)
+    }
+
+    @Test
+    fun importRequestsBothPublicRecordsForOneIdentity() {
+        val filters = seedFilters(zero)
+        assertEquals(listOf(3, 10002), filters.flatMap { it.kinds.orEmpty() })
+        assertTrue(filters.all { it.authors == listOf(zero) && it.limit == 1 })
+    }
+
+    @Test
+    fun markdownRetainsImageOrderAndHighlightPositions() {
+        val url = "https://example.org/image.jpg"
+        val article =
+            markdown(
+                "Before\n\n![one]($url)\n\nBetween\n\n![two]($url)\n\nAfter",
+                listOf("After"),
+                19,
+            )
+        val body = article.body
+        val images = body.getStringAnnotations("image", 0, body.length)
+        assertEquals(listOf(url, url), images.map { it.item })
+        assertTrue(body.text.substring(0, images[0].start).contains("Before"))
+        assertTrue(body.text.substring(images[0].end, images[1].start).contains("Between"))
+        val tail = body.subSequence(images[1].end, body.length)
+        val highlight = tail.spanStyles.single { it.item.background == Ink.halo }
+        assertEquals("After", tail.text.substring(highlight.start, highlight.end))
+    }
 }
