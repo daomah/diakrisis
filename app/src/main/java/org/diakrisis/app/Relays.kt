@@ -58,13 +58,16 @@ fun authorBatches(people: List<String>, offset: Int): List<List<String>> {
     return List(minOf(720, people.size)) { people[(start + it) % people.size] }.chunked(240)
 }
 
-fun postFilters(batch: List<String>): List<Filter> {
+fun postFilters(batch: List<String>) = postFilters(batch, true)
+
+fun postFilters(batch: List<String>, includeGraph: Boolean): List<Filter> {
     val groups = batch.chunked(80)
     return groups.flatMap { keys ->
-        listOf(
+        listOfNotNull(
             Filter(authors = keys, kinds = listOf(1), limit = 90 / groups.size),
             Filter(authors = keys, kinds = listOf(30023), limit = 30 / groups.size),
-            Filter(authors = keys, kinds = listOf(3), limit = 60 / groups.size),
+            if (includeGraph) Filter(authors = keys, kinds = listOf(3), limit = 60 / groups.size)
+            else null,
         )
     }
 }
@@ -73,7 +76,15 @@ fun seedFilters(key: String) =
     listOf(3, 10002).map { Filter(authors = listOf(key), kinds = listOf(it), limit = 1) }
 
 // One pool per operation, three parallel subscriptions, 24 total REQs at most.
-class Relays(private val context: Context, private val store: Store) : AutoCloseable {
+class Relays(private val context: Context, private val store: Store, initial: List<Event>? = null) :
+    AutoCloseable {
+    // Only a reading-list build reuses a snapshot. Other operations see live Room updates.
+    private val snapshot = initial?.let { events ->
+        ConcurrentHashMap(events.associateBy { it.id })
+    }
+
+    fun buildEvents() = snapshot?.values?.toList()?.latest() ?: store.read()
+
     companion object {
         private val connections = Semaphore(3)
     }
@@ -100,6 +111,7 @@ class Relays(private val context: Context, private val store: Store) : AutoClose
             connect()
         }
     private var budget = 24
+    private var relayWaitMs = 5500L
 
     override fun close() = client.close()
 
@@ -119,23 +131,35 @@ class Relays(private val context: Context, private val store: Store) : AutoClose
                         var batch = emptyList<Event>()
                         try {
                             connections.withPermit {
-                                withTimeoutOrNull(5500) {
+                                withTimeoutOrNull(relayWaitMs) {
                                     client.fetchAsFlow(url, filters).collect {
-                                        batch = it.take(200)
+                                        batch = it
                                     }
                                 }
                             }
                         } catch (e: Exception) {
                             currentCoroutineContext().ensureActive()
                         }
-                        val verified = batch.filter { e ->
-                            e.content.length < 300000 &&
-                                e.tags.size <= 5000 &&
-                                e.createdAt <= now() + 300 &&
-                                filters.any { it.match(e) } &&
-                                e.valid()
+                        val verified = mutableListOf<Event>()
+                        for (chunk in batch.take(200).chunked(20)) {
+                            ensureActive()
+                            val accepted = chunk.filter { e ->
+                                val existing = snapshot?.get(e.id)
+                                if (existing != null) {
+                                    if (filters.any { it.match(existing) }) verified.add(existing)
+                                    return@filter false
+                                }
+                                e.content.length < 300000 &&
+                                    e.tags.size <= 5000 &&
+                                    e.createdAt <= now() + 300 &&
+                                    filters.any { it.match(e) } &&
+                                    e.valid()
+                            }
+                            if (accepted.isEmpty()) continue
+                            store.cache(accepted.map { Cached(it.id, it.toJson(), url, now()) })
+                            accepted.forEach { snapshot?.put(it.id, it) }
+                            verified.addAll(accepted)
                         }
-                        store.cache(verified.map { Cached(it.id, it.toJson(), url, now()) })
                         verified
                     }
                 }
@@ -152,7 +176,7 @@ class Relays(private val context: Context, private val store: Store) : AutoClose
                 Filter(authors = it, kinds = listOf(10002), limit = it.size)
             },
         )
-        return routes(authors, store.read())
+        return routes(authors, buildEvents())
     }
 
     private fun routes(authors: List<String>, events: List<Event>): List<String> {
@@ -245,9 +269,11 @@ class Relays(private val context: Context, private val store: Store) : AutoClose
 
     // Resolve an entire batch independently of paging, saves and other private actions.
     suspend fun enrich(cards: List<Card>) {
+        relayWaitMs = 5500L
         val ids = cards.map { it.id }.toSet()
         val cached =
-            store.events().mapNotNull { Event.fromJsonOrNull(it.json) }.associateBy { it.id }
+            snapshot
+                ?: store.events().mapNotNull { Event.fromJsonOrNull(it.json) }.associateBy { it.id }
         val notes = ids.mapNotNull { cached[it] }
         val refs = notes.flatMap { references(it.content) }
         val quotes = refs.filterNot { it.profile }.map { it.hex }.distinct().take(40)
@@ -269,17 +295,20 @@ class Relays(private val context: Context, private val store: Store) : AutoClose
                 .take(100)
         if (people.isNotEmpty())
             query(
-                fallback,
+                (routes(people, cached.values.toList()).take(1) + fallback).distinct(),
                 listOf(Filter(authors = people, kinds = listOf(0), limit = people.size)),
             )
     }
 
-    suspend fun fetch(people: List<String>, first: Boolean) {
+    suspend fun fetch(people: List<String>) {
         if (people.isEmpty() || fallback.isEmpty()) return
         val batches = authorBatches(people, context.prefs().getInt("sourceOffset", 0))
         val authors = batches.flatten()
+        val includeGraph = store.actions().any { it.kind in weights }
+        if (!includeGraph) relayWaitMs = 2000L
         val urls = outbox(authors)
-        val directory = store.read().filter { it.kind == 10002 }
+        if (!includeGraph) relayWaitMs = 3500L
+        val directory = buildEvents().filter { it.kind == 10002 }
         // Give every batch a first attempt before retrying on a second relay.
         val plans = batches.mapIndexed { index, batch ->
             val preferred = routes(batch, directory).filterNot { it in fallback }
@@ -287,13 +316,13 @@ class Relays(private val context: Context, private val store: Store) : AutoClose
                 fallback.drop(index % fallback.size) + fallback.take(index % fallback.size)
             val destinations =
                 (preferred.take(1) + backups + preferred.drop(1)).distinct().filter(::available)
-            val filters = postFilters(batch)
+            val filters = postFilters(batch, includeGraph)
             destinations.take(if (batches.size == 1) 3 else 2).map { it to filters }
         }
         request((0..2).flatMap { i -> plans.mapNotNull { it.getOrNull(i) } })
         // Direct follows are enough for a cold start.
-        if (first && store.actions().none { it.kind in weights }) return
-        val second = store.read().secondDegree(authors)
+        if (!includeGraph) return
+        val second = buildEvents().secondDegree(authors)
         val curators = authors + second
         val activity =
             query(

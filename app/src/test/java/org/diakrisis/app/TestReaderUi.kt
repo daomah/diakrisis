@@ -121,7 +121,7 @@ class TestReaderUi {
                 {},
             )
         }
-        ui.onNodeWithText("Build my first edition").performClick()
+        ui.onNodeWithText("Build my first reading list").performClick()
         ui.runOnIdle { assertTrue(built) }
     }
 
@@ -144,7 +144,7 @@ class TestReaderUi {
         ui.onNodeWithText("Saved to Later", substring = true).assertIsDisplayed()
         ui.onNodeWithText("Would boost", substring = true).assertIsDisplayed()
         ui.onAllNodesWithText(event.content).assertCountEquals(1)
-        ui.onNodeWithText("Build next edition early").assertDoesNotExist()
+        ui.onNodeWithText("Build next reading list early").assertDoesNotExist()
     }
 
     @Test
@@ -258,5 +258,59 @@ class TestReaderUi {
         ui.onNodeWithText("Import failed").assertIsDisplayed()
         ui.onNodeWithText("Dismiss").performClick()
         ui.onNodeWithText("Import complete").assertIsDisplayed()
+    }
+
+    @Test
+    fun markedPostsDoNotFetchImagesOnReveal() {
+        val app = org.robolectric.RuntimeEnvironment.getApplication()
+        app.prefs().edit().putBoolean("noteImages", true).apply()
+        val sensitive =
+            Event(
+                id,
+                key,
+                1,
+                1,
+                arrayOf(arrayOf("content-warning", "")),
+                "Hidden text\nhttps://cdn.example.org/photo.jpg",
+                "",
+            )
+        val current =
+            shelf.copy(
+                events = mapOf(id to sensitive),
+                cards = listOf(Card(id, "")),
+                issue = Issue(42, 42, 1),
+            )
+        ui.setContent { Column { Pages(current, {}, {}, { _, _, _, _ -> }, {}) } }
+        ui.onNodeWithText("Hidden text").assertDoesNotExist()
+        ui.onNodeWithText("Show content").performClick()
+        ui.onNodeWithText("Hidden text").assertExists()
+        ui.onNodeWithText("Load image · cdn.example.org").assertExists()
+        ui.onNodeWithText("Hide content").performClick()
+        ui.onNodeWithText("Hidden text").assertDoesNotExist()
+    }
+
+    @Test
+    fun hideSensitiveQuotesAndHandleProfileLinks() {
+        val sensitive = Event(id, key, 1, 1, arrayOf(arrayOf("t", "NSFW")), "Hidden quote", "")
+        val current = shelf.copy(events = mapOf(id to sensitive))
+        assertEquals("@Max", current.readable("https://njump.me/" + NPub.create(key)))
+        val article =
+            markdown("Hello nostr:" + NPub.create(key), emptyList(), 19) { current.readable(it) }
+        assertEquals("Hello @Max", article.body.text.trim())
+        ui.setContent { Column { NoteBody("nostr:" + NNote.create(id), current) } }
+        ui.onNodeWithText("Hidden quote").assertDoesNotExist()
+        ui.onNodeWithText("Show content").performClick()
+        ui.onNodeWithText("Hidden quote").assertExists()
+    }
+
+    @Test
+    fun noteImagesAreOptInAndPreferencePersists() {
+        val app = org.robolectric.RuntimeEnvironment.getApplication()
+        assertFalse(app.autoImages())
+        ui.setContent { Column { ImagePreference() } }
+        ui.onNode(isToggleable()).assertIsOff().performClick()
+        ui.runOnIdle { assertTrue(app.autoImages()) }
+        ui.onNode(isToggleable()).assertIsOn().performClick()
+        ui.runOnIdle { assertFalse(app.autoImages()) }
     }
 }

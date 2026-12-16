@@ -1,6 +1,7 @@
 package org.diakrisis.app
 
 import android.content.Context
+import android.os.SystemClock.elapsedRealtime
 import androidx.core.content.edit
 import androidx.work.*
 import com.vitorpamplona.quartz.nip01Core.core.Event
@@ -12,13 +13,18 @@ import kotlinx.coroutines.sync.withLock
 
 val weights = mapOf(7 to 1, 6 to 2, 16 to 2, 10003 to 3, 30003 to 3, 9802 to 4)
 
-fun List<Event>.secondDegree(authors: List<String>) = filter {
-    it.kind == 3 && it.pubKey in authors
+fun List<Event>.secondDegree(authors: List<String>): List<String> {
+    val direct = authors.toHashSet()
+    return asSequence()
+        .filter { it.kind == 3 && it.pubKey in direct }
+        .flatMap { it.tags.asSequence() }
+        .filter { it.firstOrNull() == "p" }
+        .mapNotNull { it.getOrNull(1) }
+        .filter { it !in direct && pubkeyPattern.matches(it) }
+        .distinct()
+        .take(60)
+        .toList()
 }
-    .flatMap { it.members() }
-    .distinct()
-    .filterNot { it in authors }
-    .take(60)
 
 fun List<Pair<String, Int>>.signals() =
     groupBy({ it.first }, { it.second }).mapValues { it.value.max() }
@@ -33,7 +39,7 @@ fun recommend(db: Store, events: List<Event>, authors: List<String>, size: Int):
                 weights[action.kind]?.let { (ids[action.address] ?: action.target) to it }
             }
             .signals()
-    val graph = (authors + events.secondDegree(authors)).toSet()
+    val graph = if (mine.isEmpty()) emptySet() else (authors + events.secondDegree(authors)).toSet()
     val public =
         events
             .filter { it.pubKey in graph && it.kind in weights }
@@ -83,6 +89,7 @@ fun Context.requestEdition(): java.util.UUID {
     val work =
         OneTimeWorkRequestBuilder<BuildEdition>()
             .addTag("manual")
+            .setInputData(workDataOf("requestedAt" to elapsedRealtime()))
             .setConstraints(Constraints.Builder().setRequiresBatteryNotLow(true).build())
             .build()
     WorkManager.getInstance(this)
@@ -101,6 +108,8 @@ class BuildEdition(private val context: Context, params: WorkerParameters) :
     override suspend fun doWork(): Result =
         withContext(Dispatchers.IO) {
             lock.withLock {
+                val started = elapsedRealtime()
+                val requested = inputData.getLong("requestedAt", -1)
                 val timed = inputData.getLong("slot", 0)
                 val prefs = context.prefs()
                 if (timed != 0L && timed != prefs.getLong("planned", 0))
@@ -133,14 +142,16 @@ class BuildEdition(private val context: Context, params: WorkerParameters) :
                                 .distinct()
                         }
                 if (authors.isEmpty()) return@withLock Result.failure()
+                val fetching = elapsedRealtime()
                 setProgress(workDataOf("stage" to "Finding notes and articles…"))
-                Relays(context, store).use { relays ->
+                Relays(context, store, events).use { relays ->
                     withTimeoutOrNull(if (current == 0L) 16000L else 30000L) {
-                        relays.fetch(authors, current == 0L)
+                        relays.fetch(authors)
                     }
-                    setProgress(workDataOf("stage" to "Putting your edition together…"))
+                    val ranking = elapsedRealtime()
+                    setProgress(workDataOf("stage" to "Preparing your reading list…"))
                     val size = prefs.getInt("size", 25)
-                    val fresh = store.read()
+                    val fresh = relays.buildEvents()
                     db.runInTransaction {
                         val cards = recommend(store, fresh, authors, size)
                         if (cards.isNotEmpty() || (current != 0L && timed != 0L))
@@ -156,15 +167,57 @@ class BuildEdition(private val context: Context, params: WorkerParameters) :
                                 (prefs.getInt("sourceOffset", 0) + advance).mod(authors.size),
                             )
                         }
+                        val ready = elapsedRealtime()
                         if (timed == 0L) context.plan()
-                        setProgress(workDataOf("stage" to "Loading names and quoted notes…"))
+                        setProgress(
+                            workDataOf(
+                                "ready" to slot,
+                                "stage" to "Loading names and quoted notes…",
+                            )
+                        )
                         withTimeoutOrNull(12000L) {
                             relays.enrich(store.slots().map { it.card })
                             prefs.edit { putLong("resolvedIssue", slot) }
+                        }
+                        // Keep only the most recent build durations locally. No reading activity.
+                        prefs.edit {
+                            putLong("measuredSlot", slot)
+                            putString(
+                                "buildDetails",
+                                buildDetails(
+                                    requested,
+                                    started,
+                                    fetching,
+                                    ranking,
+                                    ready,
+                                    elapsedRealtime(),
+                                ),
+                            )
                         }
                         Result.success()
                     }
                 }
             }
         }
+}
+
+fun buildDetails(
+    requested: Long,
+    started: Long,
+    fetching: Long,
+    ranking: Long,
+    ready: Long,
+    finished: Long,
+): String {
+    fun seconds(ms: Long) = java.lang.String.format(java.util.Locale.ROOT, "%.1f s", ms / 1000.0)
+    val manual = requested in 0..started
+    return listOfNotNull(
+            if (manual) "Waiting to start · " + seconds(started - requested) else null,
+            "Reading cache · " + seconds(fetching - started),
+            "Fetching and verifying · " + seconds(ranking - fetching),
+            "Selecting and saving · " + seconds(ready - ranking),
+            "List ready · " + seconds(ready - if (manual) requested else started),
+            "Names and quotes afterward · " + seconds(finished - ready),
+        )
+        .joinToString("\n")
 }

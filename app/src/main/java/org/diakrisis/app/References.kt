@@ -14,7 +14,7 @@ import com.vitorpamplona.quartz.nip19Bech32.entities.*
 // Only public NIP-19 forms. Never interpret relay hints as permission to connect.
 private val token =
     Regex(
-        """(?<![\w/])@?(?:nostr:)?((npub|nprofile|note|nevent)1[023456789acdefghjklmnpqrstuvwxyz]{6,})(?!\w)""",
+        """(?<![\w/])(?:https://(?:njump\.me|nostr\.band|primal\.net/p)/)?@?(?:nostr:)?((npub|nprofile|note|nevent)1[023456789acdefghjklmnpqrstuvwxyz]{6,})(?!\w)""",
         RegexOption.IGNORE_CASE,
     )
 
@@ -51,7 +51,7 @@ fun Shelf.readable(source: String, compactImages: Boolean = true): String =
     }
 
 @Composable
-fun NoteBody(source: String, s: Shelf) {
+fun NoteBody(source: String, s: Shelf, autoImages: Boolean = false) {
     val parts =
         remember(source) {
             token
@@ -65,7 +65,7 @@ fun NoteBody(source: String, s: Shelf) {
     var offset = 0
     parts.forEach { (range, id) ->
         val before = prose(source.substring(offset, range.first))
-        if (before.isNotEmpty()) Prose(before)
+        if (before.isNotEmpty()) Prose(before, autoImages)
         val quote = s.events[id]
         Column(
             Modifier.fillMaxWidth()
@@ -81,22 +81,24 @@ fun NoteBody(source: String, s: Shelf) {
                     color = Ink.theotokos,
                     fontWeight = FontWeight.Bold,
                 )
-                Text(
-                    s.readable(quote.title.ifBlank { quote.content }),
-                    fontSize = 17.sp,
-                    lineHeight = 25.sp,
-                    fontFamily = FontFamily.Serif,
-                )
+                ContentGate(quote) {
+                    Text(
+                        s.readable(quote.title.ifBlank { quote.content }),
+                        fontSize = 17.sp,
+                        lineHeight = 25.sp,
+                        fontFamily = FontFamily.Serif,
+                    )
+                }
             }
         }
         offset = range.last + 1
     }
     val tail = prose(source.substring(offset))
-    if (tail.isNotEmpty()) Prose(tail)
+    if (tail.isNotEmpty()) Prose(tail, autoImages)
 }
 
 @Composable
-private fun Prose(text: String) {
+private fun Prose(text: String, autoImages: Boolean) {
     @Composable
     fun paragraph(value: String) {
         if (value.isNotBlank())
@@ -110,7 +112,7 @@ private fun Prose(text: String) {
             var load by remember { mutableStateOf(false) }
             val host = url.toUri().host.orEmpty()
             val label = if (host.length > 32) "…" + host.takeLast(31) else host
-            if (load) RemoteImage(url, Modifier.fillMaxWidth(), showStatus = true)
+            if (load || autoImages) RemoteImage(url, Modifier.fillMaxWidth(), showStatus = true)
             else TextButton({ load = true }) { Text("Load image · $label") }
         }
         start = match.range.last + 1

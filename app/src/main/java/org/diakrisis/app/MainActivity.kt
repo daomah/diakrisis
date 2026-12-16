@@ -50,7 +50,7 @@ data class Shelf(
             profiles[key]
                 ?.optString(field)
                 ?.trim()
-                ?.takeIf { it.isNotEmpty() && it != "null" }
+                ?.takeIf { it.isNotEmpty() && it != "null" && !it.startsWith("npub1", true) }
                 ?.take(60)
         }
             ?: if (pubkeyPattern.matches(key))
@@ -164,7 +164,7 @@ fun App(c: Context) {
                 importMessage = summary.description()
                 if (state?.issue != null)
                     importMessage +=
-                        " Your current edition stays the same. New follows apply to the next one."
+                        " Your current reading list stays the same. New follows apply to the next one."
                 setup = "review"
                 tab = if (state?.issue == null) "Reading" else "Setup"
             } catch (e: ImportProblem) {
@@ -212,7 +212,7 @@ fun App(c: Context) {
         discoveryJob?.cancel()
         profileJob?.cancel()
         submitting = true
-        stage = "Starting your edition…"
+        stage = "Starting your reading list…"
         scope.launch {
             try {
                 val manager = WorkManager.getInstance(c)
@@ -224,17 +224,22 @@ fun App(c: Context) {
                 if (rows.any { it.id == id }) {
                     val result =
                         manager.getWorkInfoByIdFlow(id).first { it?.state?.isFinished == true }
+                    if (
+                        result?.state == androidx.work.WorkInfo.State.SUCCEEDED &&
+                            state?.issue?.scheduled !=
+                                withContext(Dispatchers.IO) { db.current()?.scheduled }
+                    )
+                        refresh()
                     if (result?.state != androidx.work.WorkInfo.State.SUCCEEDED)
                         status =
                             "No new cards yet. Check your connection or follow more people, then try again."
                 }
             } catch (e: Exception) {
                 ensureActive()
-                status = "Edition couldn’t be built. Please try again."
+                status = "Reading list couldn’t be built. Please try again."
             } finally {
                 submitting = false
             }
-            refresh()
         }
     }
     LaunchedEffect(Unit) {
@@ -245,7 +250,9 @@ fun App(c: Context) {
             current?.issue != null &&
                 c.prefs().getLong("resolvedIssue", -1) != current.issue.scheduled &&
                 current.cards.any { card ->
-                    current.events[card.id]?.content?.let { references(it).isNotEmpty() } == true
+                    current.events[card.id]?.let {
+                        it.pubKey !in current.profiles || references(it.content).isNotEmpty()
+                    } == true
                 }
         ) {
             runTask {
@@ -255,6 +262,8 @@ fun App(c: Context) {
         }
     }
     LaunchedEffect(Unit) {
+        var lastReady = 0L
+        var hadActive = false
         WorkManager.getInstance(c).getWorkInfosByTagFlow(BuildEdition::class.java.name).collect {
             jobs ->
             val active = jobs.firstOrNull { "manual" in it.tags && !it.state.isFinished }
@@ -262,7 +271,18 @@ fun App(c: Context) {
             stage =
                 active?.progress?.getString("stage")
                     ?: "Waiting for Android to start the job. Check battery level if delayed."
-            refresh()
+            val ready =
+                jobs
+                    .firstOrNull { !it.state.isFinished && it.progress.getLong("ready", 0) > 0 }
+                    ?.progress
+                    ?.getLong("ready", 0) ?: 0
+            val hasActive = jobs.any {
+                it.state == androidx.work.WorkInfo.State.RUNNING ||
+                    ("manual" in it.tags && !it.state.isFinished)
+            }
+            if ((ready != 0L && ready != lastReady) || (hadActive && !hasActive)) refresh()
+            lastReady = ready
+            hadActive = hasActive
         }
     }
     val shelf = state
@@ -320,6 +340,7 @@ fun App(c: Context) {
                         article != null ->
                             Reader(
                                 article,
+                                shelf,
                                 shelf.actions
                                     .filter { it.target == article.id && it.kind == 9802 }
                                     .map { it.content },
@@ -505,18 +526,19 @@ fun Welcome(
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Text(
-                if (step == "review") "2   /   YOUR EDITION" else "1   /   YOUR SOURCES",
+                if (step == "review") "2   /   YOUR READING LIST" else "1   /   YOUR SOURCES",
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.primary,
             )
             if (step == "review") {
                 Heading("Ready to read?")
+                ImagePreference()
                 Text(
                     if (s.follows.isEmpty()) "We'll start with voices from the featured packs."
-                    else "Your edition will draw from ${s.follows.size} private follows."
+                    else "Your reading list will draw from ${s.follows.size} private follows."
                 )
                 Text(
-                    "Swipe left to turn the page. Each edition ends with a recap of what you kept."
+                    "Swipe left to turn the page. Each reading list ends with a recap of what you kept."
                 )
                 Button(
                     build,
@@ -526,8 +548,8 @@ fun Welcome(
                             (s.follows.isNotEmpty() || s.packs.isNotEmpty() || s.issue != null),
                 ) {
                     Text(
-                        if (s.issue != null) "Return to current edition"
-                        else "Build my first edition"
+                        if (s.issue != null) "Return to current reading list"
+                        else "Build my first reading list"
                     )
                 }
                 OutlinedButton(packs, Modifier.fillMaxWidth()) { Text("Browse follow packs") }
@@ -555,7 +577,7 @@ fun Welcome(
             } else {
                 Heading("Who would you like to read?")
                 Text(
-                    "Diakrisis collects notes and articles into short editions. Start with a pack or bring your existing Nostr follows."
+                    "Diakrisis collects notes and articles into short reading lists. Start with a pack or bring your existing Nostr follows."
                 )
                 OutlinedButton(packs, Modifier.fillMaxWidth()) {
                     Text("Explore packs without an account")
@@ -574,7 +596,7 @@ fun Welcome(
                     }
                 val samples =
                     s.events.values
-                        .filter { it.kind == 1 && it.standalone() }
+                        .filter { it.kind == 1 && !it.sensitive() && it.standalone() }
                         .sortedByDescending { it.createdAt }
                         .take(3)
                 if (samples.isNotEmpty()) Heading("Sample notes")
@@ -675,6 +697,7 @@ fun Pages(
     remove: (LocalAction) -> Unit,
 ) {
     val issue = requireNotNull(s.issue)
+    val autoImages = androidx.compose.ui.platform.LocalContext.current.autoImages()
     key(issue.scheduled) {
         val pager =
             rememberPagerState(initialPage = issue.position.coerceAtMost(s.cards.size)) {
@@ -721,16 +744,22 @@ fun Pages(
                                     fontWeight = FontWeight.Bold,
                                     modifier = Modifier.padding(vertical = 5.dp),
                                 )
-                                Text(
-                                    s.readable(note.title.ifBlank { note.content }),
-                                    maxLines = 4,
-                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                                )
-                                actions
-                                    .filter { it.kind == 9802 }
-                                    .forEach {
-                                        Text("“" + it.content + "”", fontStyle = FontStyle.Italic)
-                                    }
+                                ContentGate(note) {
+                                    Text(
+                                        s.readable(note.title.ifBlank { note.content }),
+                                        maxLines = 4,
+                                        overflow =
+                                            androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                    )
+                                    actions
+                                        .filter { it.kind == 9802 }
+                                        .forEach {
+                                            Text(
+                                                "“" + it.content + "”",
+                                                fontStyle = FontStyle.Italic,
+                                            )
+                                        }
+                                }
                             }
                         }
                 }
@@ -757,18 +786,26 @@ fun Pages(
                                 color = Ink.theotokos,
                             )
                             Text(s.name(event.pubKey), fontWeight = FontWeight.Bold)
-                            if (event.kind == 30023) {
-                                Heading(event.title)
-                                Text(
-                                    s.readable(event.tag("summary").ifBlank { event.content })
-                                        .take(250)
-                                )
-                                Button({ open(event) }) { Text("Read article") }
-                            } else {
-                                Conversation(event, s)
-                                NoteBody(event.content, s)
+                            ContentGate(event) {
+                                if (event.kind == 30023) {
+                                    Heading(event.title)
+                                    Text(
+                                        s.readable(event.tag("summary").ifBlank { event.content })
+                                            .take(250)
+                                    )
+                                    Button({ open(event) }) { Text("Read article") }
+                                } else {
+                                    Conversation(event, s)
+                                    NoteBody(
+                                        event.content,
+                                        s,
+                                        autoImages &&
+                                            page == pager.settledPage &&
+                                            !event.sensitive(),
+                                    )
+                                }
+                                NoteActions(event, actions, remove, act)
                             }
-                            NoteActions(event, actions, remove, act)
                             TextButton({ why = !why }) { Text("Why this is here") }
                             if (why) Text(card.why)
                         }
@@ -797,20 +834,14 @@ fun NoteActions(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        if (reaction == null) Act("React ♥") { act(event, 7, "❤", "") }
-        else
-            OutlinedButton({ remove(reaction) }, contentPadding = actionPadding) {
-                Text("Undo " + reaction.content)
-            }
-        Act(if (saved.isEmpty()) "Save to list" else "Add to list") { choose = !choose }
-        OutlinedButton(
-            {
-                if (boost == null) act(event, if (event.kind == 1) 6 else 16, "", "")
-                else remove(boost)
-            },
-            contentPadding = actionPadding,
-        ) {
-            Text(if (boost == null) "Would boost" else "Undo boost")
+        Act(if (reaction == null) "React ♥" else "Undo " + reaction.content, reaction != null) {
+            if (reaction == null) act(event, 7, "❤", "") else remove(reaction)
+        }
+        Act(if (saved.isEmpty()) "Save to list" else "Saved", saved.isNotEmpty()) {
+            choose = !choose
+        }
+        Act(if (boost == null) "Would boost" else "Undo boost", boost != null) {
+            if (boost == null) act(event, if (event.kind == 1) 6 else 16, "", "") else remove(boost)
         }
     }
     saves.forEach { item ->
@@ -903,41 +934,44 @@ fun Discernment(
             HorizontalDivider()
             if (a.kind == 30000) Text(a.source + " · " + a.target.take(16))
             if (category == "Lists") Text(a.listName(), fontWeight = FontWeight.Bold)
-            if (a.kind == 9802 || a.kind == 7)
-                Text(a.content, style = MaterialTheme.typography.titleMedium)
-            if (note != null) {
-                Text(s.name(note.pubKey), fontWeight = FontWeight.Bold)
-                Conversation(note, s)
-                if (note.kind == 1) NoteBody(note.content, s)
-                else Text(s.readable(note.title.ifBlank { note.content }), maxLines = 6)
-            }
-            Row {
-                if (note?.kind == 30023) TextButton({ open(note) }) { Text("Read") }
-                if (a.kind in listOf(30003, 9802, 7)) TextButton({ edit = !edit }) { Text("Edit") }
-                if (a.kind == 30000)
-                    TextButton({
-                        change(a.target.split(","), "manual", a.source.startsWith("add:"))
-                    }) {
-                        Text("Reverse")
+            ContentGate(note) {
+                if (a.kind == 9802 || a.kind == 7)
+                    Text(a.content, style = MaterialTheme.typography.titleMedium)
+                if (note != null) {
+                    Text(s.name(note.pubKey), fontWeight = FontWeight.Bold)
+                    Conversation(note, s)
+                    if (note.kind == 1) NoteBody(note.content, s)
+                    else Text(s.readable(note.title.ifBlank { note.content }), maxLines = 6)
+                }
+                Row {
+                    if (note?.kind == 30023) TextButton({ open(note) }) { Text("Read") }
+                    if (a.kind in listOf(30003, 9802, 7))
+                        TextButton({ edit = !edit }) { Text("Edit") }
+                    if (a.kind == 30000)
+                        TextButton({
+                            change(a.target.split(","), "manual", a.source.startsWith("add:"))
+                        }) {
+                            Text("Reverse")
+                        }
+                }
+                if (edit) {
+                    OutlinedTextField(text, { text = it })
+                    Button(
+                        {
+                            if (a.kind == 30003) {
+                                val tags = org.json.JSONArray(a.tags)
+                                tags.getJSONArray(0).put(1, text)
+                                save(a.copy(tags = tags.toString()))
+                            } else save(a.copy(content = text))
+                            edit = false
+                        },
+                        enabled = text.isNotBlank(),
+                    ) {
+                        Text("Apply")
                     }
-                TextButton({ delete(a) }) { Text(if (category == "Later") "Done" else "Delete") }
-            }
-            if (edit) {
-                OutlinedTextField(text, { text = it })
-                Button(
-                    {
-                        if (a.kind == 30003) {
-                            val tags = org.json.JSONArray(a.tags)
-                            tags.getJSONArray(0).put(1, text)
-                            save(a.copy(tags = tags.toString()))
-                        } else save(a.copy(content = text))
-                        edit = false
-                    },
-                    enabled = text.isNotBlank(),
-                ) {
-                    Text("Apply")
                 }
             }
+            TextButton({ delete(a) }) { Text(if (category == "Later") "Done" else "Delete") }
         }
     }
 }
@@ -968,12 +1002,12 @@ fun Settings(
     ) {
         OutlinedButton(setup) { Text("Revisit reading setup") }
         Heading("Reading schedule")
-        Text("Each edition is a fixed set of notes and articles.")
+        Text("Each reading list is a fixed set of notes and articles.")
         if (current != null) {
-            Text("Building early uses your next scheduled edition.")
-            Button(build, enabled = current <= now()) { Text("Build next edition early") }
+            Text("Building early uses your next scheduled reading list.")
+            Button(build, enabled = current <= now()) { Text("Build next reading list early") }
         }
-        OutlinedTextField(size, { size = it }, label = { Text("Cards per edition") })
+        OutlinedTextField(size, { size = it }, label = { Text("Cards per reading list") })
         OutlinedTextField(times, { times = it }, label = { Text("Local times · HH:mm,HH:mm") })
         OutlinedTextField(days, { days = it }, label = { Text("Cache days") })
         OutlinedTextField(
@@ -1027,6 +1061,7 @@ fun Settings(
                 },
             )
         }
+        ImagePreference()
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Load avatars from external hosts", Modifier.weight(1f))
             Switch(
@@ -1036,6 +1071,10 @@ fun Settings(
                     setAvatars(it)
                 },
             )
+        }
+        if (current != null && current == p.getLong("measuredSlot", -1)) {
+            Heading("Last reading list build")
+            Text(p.getString("buildDetails", "").orEmpty())
         }
         Heading("Import follows")
         Text("Read-only seed. Your local changes remain private.")

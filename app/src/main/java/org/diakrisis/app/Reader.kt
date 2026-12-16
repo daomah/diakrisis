@@ -67,7 +67,11 @@ object Ink {
 }
 
 @Composable
-fun Act(label: String, action: () -> Unit) {
+fun Act(label: String, selected: Boolean = false, action: () -> Unit) {
+    if (!selected) {
+        OutlinedButton(action, contentPadding = actionPadding) { Text(label) }
+        return
+    }
     FilledTonalButton(
         onClick = action,
         contentPadding = actionPadding,
@@ -135,14 +139,19 @@ fun RemoteImage(url: String, modifier: Modifier, showStatus: Boolean = false) {
 
 data class Article(val body: AnnotatedString, val images: List<String>, val links: List<String>)
 
-fun markdown(source: String, quotes: List<String>, size: Int): Article {
+fun markdown(
+    source: String,
+    quotes: List<String>,
+    size: Int,
+    formatText: (String) -> String = { it },
+): Article {
     val images = mutableListOf<String>()
     val links = mutableListOf<String>()
     val body = buildAnnotatedString {
         fun render(node: Node) {
             val start = length
             when (node) {
-                is org.commonmark.node.Text -> append(node.literal)
+                is org.commonmark.node.Text -> append(formatText(node.literal))
                 is SoftLineBreak,
                 is HardLineBreak -> append("\n")
                 is Code -> append(node.literal)
@@ -205,12 +214,15 @@ fun markdown(source: String, quotes: List<String>, size: Int): Article {
 }
 
 @Composable
-fun Reader(event: Event, quotes: List<String>, highlight: (String) -> Unit) {
+fun Reader(event: Event, shelf: Shelf, quotes: List<String>, highlight: (String) -> Unit) {
     var size by remember { mutableIntStateOf(19) }
     var show by remember(event.id) { mutableStateOf(false) }
-    var active by remember(event.id) { mutableIntStateOf(0) }
-    var selection by remember(event.id) { mutableStateOf(TextRange.Zero) }
-    val article = remember(event.id, quotes, size) { markdown(event.content, quotes, size) }
+    val article =
+        remember(event.id, quotes, size, shelf.profiles) {
+            markdown(event.content, quotes, size) { shelf.readable(it, compactImages = false) }
+        }
+    var active by remember(event.id, article.body.text) { mutableIntStateOf(0) }
+    var selection by remember(event.id, article.body.text) { mutableStateOf(TextRange.Zero) }
     val uri = androidx.compose.ui.platform.LocalUriHandler.current
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         TextButton({ size = maxOf(14, size - 2) }) { Text("A−") }
@@ -269,7 +281,9 @@ fun Reader(event: Event, quotes: List<String>, highlight: (String) -> Unit) {
         article.links
             .filter { it.toUri().scheme in listOf("https", "nostr") }
             .forEach { link ->
-                TextButton({ runCatching { uri.openUri(link) } }) { Text(link, maxLines = 2) }
+                TextButton({ runCatching { uri.openUri(link) } }) {
+                    Text(shelf.readable(link), maxLines = 2)
+                }
             }
     }
 }

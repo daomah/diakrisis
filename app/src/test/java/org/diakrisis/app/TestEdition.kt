@@ -179,4 +179,37 @@ class TestEdition {
         val highlight = tail.spanStyles.single { it.item.background == Ink.halo }
         assertEquals("After", tail.text.substring(highlight.start, highlight.end))
     }
+
+    @Test
+    fun coldStartDoesNotFetchFollowGraphs() {
+        val follows = List(1917) { it.toString(16).padStart(64, '0') }
+        val batches = authorBatches(follows, 0)
+        val cold = batches.flatMap { postFilters(it, false) }
+        assertEquals(setOf(1, 30023), cold.flatMap { it.kinds.orEmpty() }.toSet())
+        assertEquals(720, cold.flatMap { it.authors.orEmpty() }.distinct().size)
+        assertEquals(
+            follows.toSet(),
+            listOf(0, 720, 1440).flatMap { authorBatches(follows, it).flatten() }.toSet(),
+        )
+    }
+
+    @Test
+    fun sensitiveLabels() {
+        fun flagged(text: String, vararg tags: Array<String>) =
+            Event(zero, zero, 1, 1, arrayOf(*tags), text, "").sensitive()
+        assertTrue(flagged("example #NSFW"))
+        assertTrue(flagged("", arrayOf("content-warning")))
+        assertTrue(flagged("", arrayOf("t", "Nsfw")))
+        assertFalse(flagged("ordinary text"))
+    }
+
+    @Test
+    fun buildTimesSeparateSchedulingFromNetworkAndEnrichment() {
+        val result = buildDetails(1000, 3000, 3500, 6000, 7000, 9500)
+        assertTrue(result.contains("Waiting to start · 2.0 s"))
+        assertTrue(result.contains("Fetching and verifying · 2.5 s"))
+        assertTrue(result.contains("List ready · 6.0 s"))
+        assertTrue(result.contains("Names and quotes afterward · 2.5 s"))
+        assertFalse(buildDetails(-1, 3000, 3500, 6000, 7000, 9500).contains("Waiting"))
+    }
 }

@@ -56,7 +56,7 @@ Store every action locally as an unsigned template with original created_at. No 
 
 Treat NIP-23 articles (30023) as first-class edition items. Render Markdown headings, lists, block quotes, links, images and nostr: references. Offer adjustable type, no counts in the reader and text selection for private 9802 highlights with the article address in an a tag and quoted text. Restore highlights on reopening and include them in Library. Give the finite save-for-later queue a count and an empty state.
 
-Cache edition contents including article text for offline reading. No automatic requests to remote media hosts. Require a “Load images” tap per article. Generate default avatar placeholders from pubkeys and provide explicit opt-in for remote avatars.
+Cache edition contents including article text for offline reading. No automatic requests to remote media hosts by default. Offer opt-in loading for the visible reading card in setup and Settings. Hide posts tagged with content-warning or NSFW until explicitly revealed and always require a separate tap for their images. Require a “Load images” tap per article. Generate default avatar placeholders from pubkeys and provide explicit opt-in for remote avatars.
 
 ## Storage
 

@@ -98,7 +98,8 @@ class TestStorage {
         )
         assertEquals(
             listOf(key, parent),
-            note(arrayOf("e", key, "", "root"), arrayOf("e", parent, "", "reply")).conversationIds(),
+            note(arrayOf("e", key, "", "root"), arrayOf("e", parent, "", "reply"))
+                .conversationIds(),
         )
         assertFalse(note(arrayOf("e", parent)).standalone())
         assertTrue(note(arrayOf("e", parent, "", "mention")).standalone())
@@ -170,5 +171,26 @@ class TestStorage {
         assertEquals(ImportSummary(2, 1), store.applySeed(list))
         assertEquals(ImportSummary(2, 0), store.applySeed(list))
         assertEquals("manual", store.follows().single { it.pubkey == key }.source)
+    }
+
+    @Test
+    fun largeColdStartBuildsFiniteList() {
+        val follows = List(1917) { it.toString(16).padStart(64, '0') }
+        val posts =
+            List(720) { i ->
+                Event(
+                    (i + 5000).toString(16).padStart(64, '0'),
+                    follows[i],
+                    now() - i,
+                    1,
+                    emptyArray(),
+                    "A post",
+                    "",
+                )
+            }
+        val graph = Event(child, key, 1, 3, follows.map { arrayOf("p", it) }.toTypedArray(), "", "")
+        val result = recommend(db.store(), posts + graph, follows, 25)
+        assertEquals(posts.take(25).map { it.id }, result.map { it.id })
+        assertTrue(result.none { it.window })
     }
 }

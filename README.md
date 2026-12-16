@@ -2,13 +2,13 @@
 
 Diakrisis is an Android Nostr reader for people who contribute by choosing what to read, keep and pass on. It is under development.
 
-Each edition has a last page. Turn through one card at a time, highlight a passage or save an article for later. At the end, “You're caught up” shows what you kept. By default you get up to 25 cards at 07:00 and 19:00 local time. Android may delay background work to conserve battery or wait for a connection. Building early uses the next slot.
+Each reading list has a last page. Turn through one card at a time, highlight a passage or save an article for later. At the end, “You're caught up” shows what you kept. By default you get up to 25 cards at 07:00 and 19:00 local time. Android may delay background work to conserve battery or wait for a connection. Building early uses the next slot.
 
-New editions skip replies. If you saved a reply or have one in an older edition, tap “Show conversation” to read the thread opener and parent when available. Missing context is requested from fallback relays when you tap.
+New reading lists skip replies. If you saved a reply or have one in an older reading list, tap “Show conversation” to read the thread opener and parent when available. Missing context is requested from fallback relays when you tap.
 
 Start with a follow pack and no account. A public identity can optionally seed your follows via npub, NIP-05 or Amber. Even “Would boost” is a private shortlist. The app never asks for a secret key, signs events or publishes your actions.
 
-Reading holds your current edition. Library keeps your private actions. Later is a reading queue, and Lists holds the collections you name. Select text in an article to highlight it.
+Reading holds your current reading list. Library keeps your private actions. Later is a reading queue, and Lists holds the collections you name. Select text in an article to highlight it.
 
 Each build requests fresh posts for up to 720 follows, rotating through larger lists. Relay availability and time limits affect what arrives. The reader ranks available posts locally.
 
@@ -16,7 +16,7 @@ Each build requests fresh posts for up to 720 follows, rotating through larger l
 
 Local actions live in the app's Room database. They are excluded from Android backup. Clearing app data removes them. Page position is used only to resume reading and decide which cards can carry over. Recommendations use explicit actions on this device.
 
-Reading from the network still reveals information. Relays can observe your IP and the public keys and event IDs requested. A NIP-05 lookup contacts the named domain. Remote note images, article images and avatars are off by default. Loading them reveals your request to their hosts. External links leave the reader.
+Reading from the network still reveals information. Relays can observe your IP and the public keys and event IDs requested. A NIP-05 lookup contacts the named domain. Remote note images, article images and avatars are off by default. You can enable automatic images for the current reading card in setup or Settings. Posts with content warnings or NSFW labels require a tap to reveal and a separate tap for images. Unmarked posts may still contain explicit material. Loading them reveals your request to their hosts. External links leave the reader.
 
 ## Development
 
