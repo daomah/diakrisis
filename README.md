@@ -16,11 +16,27 @@ Reading holds your current reading list. Library keeps your private actions. Lat
 
 Each build requests fresh posts for up to 720 follows, rotating through larger lists. Relay availability and time limits affect what arrives. The reader ranks available posts locally. Diakrisis uses your private actions to find authors and topics you care about and curators who share your interests. It favors articles and original commentary and gives similar posts less space. One author can appear several times. Tap “Why this is here” for details.
 
+## Choosing sources
+
+Use **Add npub or NIP-05** in setup or Settings → Follow sources. Amber continues to import your own follows. With a public address you can choose among three options.
+
+- **This is me** imports your public follows.
+- **Trust their taste** checks for recent public activity. After confirmation, posts they highlight, bookmark publicly, repost or react to can enter your next list even if you have no follows or shared interests. Private bookmarks are invisible. If no public picks are available, try a pack or another curator.
+- **Import their follows** shows the size of the public list and asks before copying it.
+
+To try someone's taste instead of their existing import, tap **Trust their taste** by the source, then switch off that follow source. You can always switch it back on. Library → Curators lets you remove trust independently. Existing imports stay in place across updates.
+
+## Private feedback
+
+Tap **👎 Fewer** and choose a reason. Cancel leaves no signal. To see fewer puzzle results while keeping a writer’s essays, choose **Posts like this**. Similar short formats also receive less space when one has already appeared in a list. A topic lowers posts containing that term. Author feedback reduces the weight of that person's writing. Curator feedback reduces the influence of their recommendations. “I’ve seen this already” excludes that event and matching text. Available reasons depend on the card.
+
+Each note can have one reason. Undo on the card or in Library → Feedback. Changes affect future lists. Trust and feedback are device-only preferences and never become publishable actions. Paging past a card never changes taste.
+
 ## Where a recommendation came from
 
 Settings → Follow sources shows imported accounts, packs and counts. Expand a public key or cached matches when you need the details. Library → Follows filters people by source. A person can belong to several groups and counts once in your total. An import records a snapshot. Reimporting adds missing follows, including people you may have unfollowed locally. It leaves other follows in place.
 
-For a baseline, choose **Use only** on your own confirmed import in Settings. This disables other direct sources for new picks. Someone in a disabled group can still appear via an enabled group, a curator or a normal unread carryover. In Settings → Recommendations, use **Reset taste history** for a fresh start without deleting anything. Only later actions influence recommendations until you choose **Use all actions again**.
+For a baseline, choose **Use only** on your own confirmed import in Settings. This disables other direct sources for new picks. Someone in a disabled group can still appear via an enabled group, a curator or a normal unread carryover. In Settings → Recommendations, use **Reset taste history** for a fresh start without deleting anything. Only later actions and feedback influence taste until you choose **Use all actions again**. Explicitly chosen curators stay active.
 
 Refresh updates a confirmed public list by key. Remove detaches the list. Both preserve follows shared with other confirmed sources and people you followed individually. Refresh can add someone back after a local unfollow. Neither operation updates a public list.
 
@@ -40,7 +56,7 @@ Local actions live in the app's Room database. They are excluded from Android ba
 
 Reading from the network still reveals information. Relays can observe your IP and the public keys and event IDs requested. A NIP-05 lookup contacts the named domain. Remote note images, article images and avatars are off by default. You can enable automatic images for the current reading card in setup or Settings → Privacy and media. Posts with content warnings or NSFW labels require a tap to reveal and a separate tap for images. Unmarked posts may still contain explicit material. Loading them reveals your request to their hosts. External links open outside the reader.
 
-The reader asks before following an image redirect and shows the destination host. Images over 4 MB require another tap and have a 12 MB limit. If an image fails to load, opening it externally hands its URL to another app, which handles its own privacy and download limits.
+The reader asks before following an image redirect and shows the destination host. Permission covers images redirected to that host within the current note. An extensionless link can render as an image when the author supplies matching NIP-92 image metadata. Images over 4 MB require another tap and have a 12 MB limit. If an image fails to load, opening it externally hands its URL to another app, which handles its own privacy and download limits.
 
 Tap “Load preview” on a note to request a title and description from the linked HTTPS site. The site can see your IP address and the URL requested. Automatic previews are a separate option in setup and Settings → Privacy and media, off by default. They cover up to two links on the current card. Sensitive posts always require a tap for previews. Previews skip redirects and external images.
 

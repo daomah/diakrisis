@@ -1,5 +1,13 @@
 # Android test builds
 
+## Alpha 16
+
+- Choose whose public picks to read, independently of following the same people. Preview bulk imports and manage trusted curators in Library.
+- Use private, reversible feedback to reduce a topic, author, curator or similar posts. Reduce repeated short templates within each list.
+- Share image redirect approval per host within a note. Recognize extensionless images identified by NIP-92 metadata.
+- Fetch known authors’ profiles alongside missing quotes and reuse recently fetched profiles for seven days.
+- Preserve existing lists and imports when upgrading. Newly built cards record their recommending curator when available.
+
 ## Alpha 15
 
 - Tap an author or inline note mention to open a public profile in another Nostr app or copy its npub.

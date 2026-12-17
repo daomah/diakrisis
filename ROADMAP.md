@@ -2,8 +2,10 @@
 
 ## Open product questions
 
-- [ ] Decide whether adding another public identity should import its follows, use its public curation as a taste signal, or offer a choice. Consider separate personal imports, chosen curators with immediate influence, and explicit bulk imports. Preserve existing sources until the reader chooses otherwise.
-- [ ] Evaluate reducing repeated game scorecards within a list using examples. Paging past a result must never influence taste.
+- [x] Offer personal imports, chosen curators and bulk imports with a preview.
+- [x] Reduce repeated scorecards and offer explicit, reversible feedback.
+- [ ] Compare the same follows with and without a trusted curator. Check both the variety of authors and the usefulness of each explanation.
+- [ ] Deferred relay signal source experiment. Revisit after testing trusted curators. The detailed handoff is still pending.
 
 ## Reading list performance
 
