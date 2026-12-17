@@ -20,6 +20,7 @@ import kotlinx.coroutines.*
 @Composable
 fun Settings(
     c: Context,
+    sources: Sources,
     light: Boolean,
     avatars: Boolean,
     setLight: (Boolean) -> Unit,
@@ -118,6 +119,7 @@ fun Settings(
             Heading("Last reading list build")
             Text(p.getString("buildDetails", "").orEmpty())
         }
+        SourceSummary(sources)
         Heading("Import follows")
         Text("Read-only seed. Your local changes remain private.")
         OutlinedTextField(
@@ -128,4 +130,29 @@ fun Settings(
         Button({ seed(identity) }, enabled = identity.isNotBlank()) { Text("Import") }
         TextButton(amber) { Text("Identify with Amber") }
     }
+}
+
+@Composable
+private fun SourceSummary(sources: Sources) {
+    if (sources.members.isEmpty()) return
+    Heading("Follow sources")
+    Text("A person can belong to several lists. Each counts once in your follows.")
+    sources.members.forEach { (source, keys) ->
+        HorizontalDivider()
+        Text(source.title, fontWeight = FontWeight.Bold)
+        Text("${keys.size} current follows")
+        source.owner?.let { npub ->
+            androidx.compose.foundation.text.selection.SelectionContainer {
+                Text(npub, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        if (source.possible)
+            Text(
+                "This saved public list overlaps an earlier import. The original source is unknown."
+            )
+    }
+    if (sources.members.keys.any { it.title.startsWith("Earlier import") })
+        Text(
+            "Earlier versions didn’t save the account. Import it again to record matching follows. This also adds missing follows."
+        )
 }

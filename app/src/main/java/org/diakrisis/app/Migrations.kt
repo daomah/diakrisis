@@ -156,3 +156,12 @@ val upgrade2 =
             db.execSQL("CREATE INDEX index_Cached_createdAt ON Cached(createdAt)")
         }
     }
+
+val upgrade3 =
+    object : Migration(3, 4) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS Origin (member TEXT NOT NULL, owner TEXT NOT NULL, label TEXT NOT NULL, PRIMARY KEY(member,owner,label), FOREIGN KEY(member) REFERENCES Follow(pubkey) ON DELETE CASCADE)"
+            )
+        }
+    }

@@ -148,7 +148,33 @@ fun Pages(
                                 NoteActions(event, actions, remove, act)
                             }
                             TextButton({ why = !why }) { Text("Why this is here") }
-                            if (why) Text(card.why)
+                            if (why) {
+                                Text(s.name(event.pubKey), fontWeight = FontWeight.Bold)
+                                if (card.rolled)
+                                    Text(
+                                        "You didn’t reach this card in the last reading list. It carries over once."
+                                    )
+                                val legacy = "From your follows or a starter pack."
+                                if (card.why.startsWith(legacy)) {
+                                    val source = s.sources.describe(event.pubKey)
+                                    Text(
+                                        if (source.isBlank()) "The original source wasn’t recorded."
+                                        else "Current follow source · $source"
+                                    )
+                                    Text(
+                                        "Published " +
+                                            Instant.ofEpochSecond(event.createdAt)
+                                                .atZone(ZoneId.systemDefault())
+                                                .format(
+                                                    java.time.format.DateTimeFormatter.ofPattern(
+                                                        "MMM d, yyyy HH:mm"
+                                                    )
+                                                )
+                                    )
+                                }
+                                val reason = card.why.removePrefix(legacy).trim()
+                                if (reason.isNotBlank()) Text(reason)
+                            }
                         }
                     }
                 }

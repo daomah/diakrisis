@@ -110,18 +110,10 @@ data class ImportSummary(val found: Int, val added: Int) {
     fun description() =
         when {
             found == 0 -> "This public follow list is empty. Choose a pack or try another identity."
-            added == 0 -> "All $found follows were already on this device."
+            added == 0 -> "All $found follows were already here. Their source is now recorded."
             else ->
                 "Added $added new " +
                     (if (added == 1) "follow" else "follows") +
                     " from $found public entries."
         }
-}
-
-fun Store.applySeed(event: com.vitorpamplona.quartz.nip01Core.core.Event): ImportSummary {
-    val keys = event.members()
-    val known = follows().map { it.pubkey }.toSet()
-    val additions = keys.filterNot { it in known }
-    insert(additions.map { Follow(it, "import:kind3") })
-    return ImportSummary(keys.size, additions.size)
 }

@@ -115,13 +115,19 @@ class Interest(documents: List<Candidate>, mine: Signals) {
         val format =
             when {
                 item.article -> {
-                    reasons += "Long-form article."
+                    reasons += "Long-form articles get extra weight."
                     1.8
                 }
                 greeting.matches(content) -> 0.35
                 webLink(content) && !content.substringBefore('?').endsWithImage() -> 0.55
-                item.terms.size >= 12 && webPattern.containsMatchIn(content) -> 1.22
-                item.terms.size >= 24 -> 1.16
+                item.terms.size >= 12 && webPattern.containsMatchIn(content) -> {
+                    reasons += "The link includes substantial commentary, which raised its rank."
+                    1.22
+                }
+                item.terms.size >= 24 -> {
+                    reasons += "The length and variety of the text raised its rank."
+                    1.16
+                }
                 else -> 1.0
             }
         return Evidence(authorBoost * topicBoost * format, reasons)

@@ -97,7 +97,17 @@ fun App(c: Context, model: ReadingModel) {
                 importPhase = "Looking up your public follow list on relays…"
                 val summary =
                     withContext(Dispatchers.IO) {
-                        Relays(c, db).use { it.importSeed(identity) }
+                        Relays(c, db).use {
+                            it.importSeed(
+                                identity,
+                                when {
+                                    amber -> "Amber"
+                                    value.trim().removePrefix("nostr:").startsWith("npub1", true) ->
+                                        ""
+                                    else -> value.trim().lowercase()
+                                },
+                            )
+                        }
                     }
                 refresh()
                 importSuccess = true
@@ -284,9 +294,10 @@ fun App(c: Context, model: ReadingModel) {
                             )
                         )
                     }
-                fun follow(keys: List<String>, source: String, remove: Boolean = false) = runTask {
-                    change(keys, source, remove)
-                }
+                fun follow(keys: List<String>, source: String, remove: Boolean = false) =
+                    runTask(true) {
+                        change(keys, source, remove)
+                    }
                 Column(Modifier.weight(1f)) {
                     val article = open
                     val group = pack
@@ -338,6 +349,7 @@ fun App(c: Context, model: ReadingModel) {
                         tab == Screen.Settings ->
                             Settings(
                                 c,
+                                shelf.sources,
                                 light,
                                 avatars,
                                 { light = it },

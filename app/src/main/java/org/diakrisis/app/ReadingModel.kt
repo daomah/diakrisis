@@ -27,6 +27,7 @@ data class Shelf(
     val cards: List<Card>,
     val packs: List<Event>,
     val profiles: Map<String, JSONObject>,
+    val sources: Sources = Sources(),
 ) {
     fun name(key: String) =
         listOf("display_name", "displayName", "name").firstNotNullOfOrNull { field ->
@@ -57,9 +58,10 @@ fun Store.snapshot(c: Context): Shelf {
     val events = posts + authored(listOf(0), people)
     val latest = events.latest()
     val seeds = c.starters().map { it.aTag() }
+    val rows = follows()
     return Shelf(
         events.associateBy { it.id },
-        follows().map { it.pubkey }.toSet(),
+        rows.map { it.pubkey }.toSet(),
         actions(),
         current(),
         slots().map { it.card },
@@ -71,6 +73,7 @@ fun Store.snapshot(c: Context): Shelf {
             .associate {
                 it.pubKey to (runCatching { JSONObject(it.content) }.getOrNull() ?: JSONObject())
             },
+        sources(c, rows, latest.filter { it.kind in packKinds }),
     )
 }
 

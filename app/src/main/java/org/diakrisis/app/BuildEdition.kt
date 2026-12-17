@@ -29,7 +29,13 @@ fun List<Event>.secondDegree(authors: List<String>): List<String> {
 fun List<Pair<String, Int>>.signals() =
     groupBy({ it.first }, { it.second }).mapValues { it.value.max() }
 
-fun recommend(db: Store, events: List<Event>, authors: List<String>, size: Int): List<Card> {
+fun recommend(
+    db: Store,
+    events: List<Event>,
+    authors: List<String>,
+    size: Int,
+    sources: Sources = Sources(),
+): List<Card> {
     val notes = events.filter { it.standalone() }
     val shown = db.history().toHashSet()
     val eligible = notes.map { it.id }.toSet()
@@ -88,6 +94,7 @@ fun recommend(db: Store, events: List<Event>, authors: List<String>, size: Int):
         now(),
         shown,
         names,
+        sources,
     )
 }
 
@@ -178,19 +185,28 @@ class BuildEdition(private val context: Context, params: WorkerParameters) :
                         ?: return@withLock if (timed != 0L) Result.success() else Result.failure()
 
                 val seeds = context.starters().map { it.aTag() }
+                val rows = store.follows()
+                val packs = store.packs()
+                val sources =
+                    if (rows.isNotEmpty()) store.sources(context, rows, packs)
+                    else {
+                        val starters = packs.sortedByDescending { it.address in seeds }.take(3)
+                        Sources(
+                            starters
+                                .map { pack ->
+                                    Source(
+                                        "Starter pack · " +
+                                            pack.title.ifBlank { "Untitled" } +
+                                            " · " +
+                                            pack.pubKey.take(8)
+                                    ) to pack.members().take(30).toSet()
+                                }
+                                .groupBy({ it.first }, { it.second })
+                                .mapValues { it.value.flatten().toSet() }
+                        )
+                    }
                 val authors =
-                    store
-                        .follows()
-                        .map { it.pubkey }
-                        .ifEmpty {
-                            store
-                                .packs()
-                                .filter { it.kind in packKinds }
-                                .sortedByDescending { it.address in seeds }
-                                .take(3)
-                                .flatMap { it.members().take(30) }
-                                .distinct()
-                        }
+                    rows.map { it.pubkey }.ifEmpty { sources.members.values.flatten().distinct() }
                 if (authors.isEmpty()) return@withLock Result.failure()
                 val events = store.forRanking(authors, prefs.getInt("sourceOffset", 0))
                 val fetching = elapsedRealtime()
@@ -203,7 +219,7 @@ class BuildEdition(private val context: Context, params: WorkerParameters) :
                     setProgress(workDataOf("stage" to "Preparing your reading list…"))
                     val size = prefs.getInt("size", 25)
                     val fresh = relays.buildEvents()
-                    val cards = recommend(store, fresh, authors, size)
+                    val cards = recommend(store, fresh, authors, size, sources)
                     db.runInTransaction {
                         if (cards.isNotEmpty() || (current != 0L && timed != 0L))
                             store.replace(Issue(slot, now(), size), cards)

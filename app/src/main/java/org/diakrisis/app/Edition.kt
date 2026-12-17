@@ -55,6 +55,7 @@ fun edition(
     now: Long,
     shown: Set<String> = emptySet(),
     names: Map<String, String> = emptyMap(),
+    sources: Sources = Sources(),
 ): List<Card> {
     val carry = previous.filter { !it.seen && !it.rolled }.take(size).map { it.copy(rolled = true) }
     val known = previous.map { it.id }.toSet() + shown
@@ -72,37 +73,62 @@ fun edition(
             byTarget.getOrPut(id) { mutableListOf() }.add(person to agreement * weight)
         }
     }
-    val ranked =
+    val eligible =
         candidates
             .distinctBy { it.id }
-            .filter { it.id !in known && it.time <= now }
-            .mapNotNull { note ->
-                val voters = byTarget[note.id].orEmpty()
-                val moderate = voters.filter { affinity.getValue(it.first) / top in 0.2..0.4 }
-                val window = moderate.isNotEmpty()
-                if (note.author !in follows && voters.isEmpty()) return@mapNotNull null
-                val evidence = interest.evidence(note)
-                val best = (if (window) moderate else voters).maxByOrNull { it.second }?.first
-                val why = buildList {
-                    if (window) add("Window pick from a curator with partial overlap.")
-                    if (best != null) {
-                        val action =
-                            when (public.getValue(best)[note.id]) {
-                                4 -> "highlighted"
-                                3 -> "saved"
-                                2 -> "reposted"
-                                else -> "reacted to"
-                            }
-                        val curator = names[best] ?: "Curator " + best.take(8)
-                        add("$curator $action this.")
-                    } else add("From your follows or a starter pack.")
-                    addAll(evidence.reasons)
-                }
-                    .joinToString(" ")
-                val score = 0.01 + voters.sumOf { it.second }
-                val decay = 1.0 / (1.0 + (now - note.time) / 86400.0)
-                Scored(Card(note.id, why, window), note, score * decay * evidence.multiplier)
+            .filter {
+                it.id !in known && it.time <= now && (it.author in follows || it.id in byTarget)
             }
+    // Equal timestamps share the same recency rank. This is independent of the final score.
+    val rank = mutableMapOf<Long, Int>()
+    eligible
+        .sortedByDescending { it.time }
+        .forEachIndexed { i, item -> rank.putIfAbsent(item.time, i + 1) }
+    val ranked = eligible.map { note ->
+        val voters = byTarget[note.id].orEmpty()
+        val moderate = voters.filter { affinity.getValue(it.first) / top in 0.2..0.4 }
+        val window = moderate.isNotEmpty()
+        val evidence = interest.evidence(note)
+        val best = (if (window) moderate else voters).maxByOrNull { it.second }?.first
+        val why = buildList {
+            if (note.author in follows) {
+                val route = sources.describe(note.author)
+                add(if (route.isBlank()) "You follow this author." else "Author source · $route")
+            }
+            if (window) add("Window pick from a curator with partial overlap.")
+            if (best != null) {
+                val action =
+                    when (public.getValue(best)[note.id]) {
+                        4 -> "highlighted"
+                        3 -> "saved"
+                        2 -> "reposted"
+                        else -> "reacted to"
+                    }
+                val curator = names[best] ?: "Curator " + best.take(8)
+                add("$curator $action this.")
+                val via = sources.describe(best)
+                if (via.isNotBlank()) add("Curator source · $via")
+            }
+            val age = (now - note.time) / 60
+            val elapsed =
+                when {
+                    age < 1 -> "under a minute"
+                    age < 60 -> "$age min"
+                    age < 1440 -> "${age/60} h ${age%60} min"
+                    else -> "${age/1440} d ${age%1440/60} h"
+                }
+            add(
+                "Published $elapsed before selection. By recency, #${rank.getValue(note.time)} of ${eligible.size} eligible posts."
+            )
+            addAll(evidence.reasons)
+            if (best == null && evidence.reasons.isEmpty())
+                add("Selected by recency without a personal boost.")
+        }
+            .joinToString("\n")
+        val score = 0.01 + voters.sumOf { it.second }
+        val decay = 1.0 / (1.0 + (now - note.time) / 86400.0)
+        Scored(Card(note.id, why, window), note, score * decay * evidence.multiplier)
+    }
     val quota =
         ((size * .15).roundToInt() - carry.count { it.window }).coerceIn(0, size - carry.size)
     val carried = carry.mapNotNull { card -> candidates.find { it.id == card.id } }

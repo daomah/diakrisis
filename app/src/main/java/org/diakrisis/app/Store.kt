@@ -228,6 +228,21 @@ abstract class Store {
 
     @Insert(onConflict = OnConflictStrategy.IGNORE) abstract fun insert(rows: List<Follow>)
 
+    @Query("SELECT * FROM Origin") abstract fun origins(): List<Origin>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE) abstract fun rememberOrigins(rows: List<Origin>)
+
+    @Transaction
+    open fun applySeed(event: Event, label: String = ""): ImportSummary {
+        require(event.kind == 3)
+        val keys = event.members()
+        val known = follows().map { it.pubkey }.toSet()
+        val additions = keys.filterNot { it in known }
+        insert(additions.map { Follow(it, "import:kind3") })
+        rememberOrigins(keys.map { Origin(it, event.pubKey, label) })
+        return ImportSummary(keys.size, additions.size)
+    }
+
     @Query("DELETE FROM Follow WHERE pubkey=:key") abstract fun unfollow(key: String)
 
     @Transaction
@@ -289,12 +304,13 @@ abstract class Store {
             Cached::class,
             LocalAction::class,
             Follow::class,
+            Origin::class,
             Issue::class,
             Slot::class,
             Presented::class,
             BookmarkSet::class,
         ],
-    version = 3,
+    version = 4,
 )
 abstract class Library : RoomDatabase() {
     abstract fun store(): Store
@@ -311,7 +327,7 @@ abstract class Library : RoomDatabase() {
                                 Library::class.java,
                                 "diakrisis",
                             )
-                            .addMigrations(upgrade1, upgrade2)
+                            .addMigrations(upgrade1, upgrade2, upgrade3)
                             .build()
                             .also { db = it }
                 }

@@ -47,11 +47,28 @@ fun Discernment(
             FilterChip(category == name, { category = name }, { Text(name) })
         }
     }
-    val count = if (category == "Follows") s.follows.size else filtered.size
+    var selected by remember { mutableStateOf<Source?>(null) }
+    val active = selected?.takeIf { it in s.sources.members }
+    val visible = s.sources.members[active]?.intersect(s.follows) ?: s.follows
+    if (category == "Follows" && s.sources.members.isNotEmpty()) {
+        Text("Filter by follow source")
+        Row(Modifier.horizontalScroll(rememberScrollState())) {
+            FilterChip(active == null, { selected = null }, { Text("All") })
+            s.sources.members.forEach { (source, keys) ->
+                FilterChip(
+                    active == source,
+                    { selected = source },
+                    { Text(source.title + " · " + keys.size) },
+                )
+            }
+        }
+    }
+    val count = if (category == "Follows") visible.size else filtered.size
     Text(if (count == 1) "1 private entry" else "$count private entries")
     LazyColumn {
         if (category == "Follows") {
-            items(s.follows.toList()) { key ->
+            items(visible.toList(), key = { it }) { key ->
+                Text(s.sources.describe(key), style = MaterialTheme.typography.bodySmall)
                 TextButton({ change(listOf(key), "manual", true) }) {
                     Text("Unfollow ${s.name(key)}")
                 }

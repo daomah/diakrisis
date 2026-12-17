@@ -344,4 +344,36 @@ class TestEdition {
             )) assertFalse(ip, publicAddress(java.net.InetAddress.getByName(ip)))
         assertTrue(previewable("https://example.org/article"))
     }
+
+    @Test
+    fun sourceAndRecencyAreSpecificToTheCard() {
+        val sources =
+            Sources(
+                mapOf(
+                    Source("amy@example.org") to setOf("alice"),
+                    Source("Bob's pack") to setOf("bob"),
+                )
+            )
+        val items =
+            listOf(
+                Candidate("a", "alice", now - 60),
+                Candidate("b", "bob", now - 120),
+                Candidate("c", "unrelated", now),
+            )
+        val cards =
+            edition(
+                2,
+                emptyList(),
+                items,
+                setOf("alice", "bob"),
+                emptyMap(),
+                emptyMap(),
+                now,
+                sources = sources,
+            )
+        assertTrue(cards.first().why.contains("amy@example.org"))
+        assertFalse(cards.first().why.contains("Bob's pack"))
+        assertTrue(cards.last().why.contains("Bob's pack"))
+        assertTrue(cards.last().why.contains("#2 of 2"))
+    }
 }

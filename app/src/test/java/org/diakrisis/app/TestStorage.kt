@@ -178,6 +178,17 @@ class TestStorage {
         assertEquals(ImportSummary(2, 1), store.applySeed(list))
         assertEquals(ImportSummary(2, 0), store.applySeed(list))
         assertEquals("manual", store.follows().single { it.pubkey == key }.source)
+        store.applySeed(
+            Event(parent, child, 1, 3, arrayOf(arrayOf("p", parent)), "", ""),
+            "reader@example.org",
+        )
+        val sources =
+            store.sources(RuntimeEnvironment.getApplication(), store.follows(), emptyList())
+        assertEquals(2, sources.forAuthor(parent).size)
+        assertTrue(sources.describe(parent).contains("reader@example.org"))
+        assertTrue(sources.describe(key).contains("individually"))
+        store.change(listOf(parent), "manual", true)
+        assertFalse(store.origins().any { it.member == parent })
     }
 
     @Test
@@ -249,7 +260,7 @@ class TestStorage {
             sql.version = 1
         }
         Room.databaseBuilder(app, Library::class.java, name)
-            .addMigrations(upgrade1, upgrade2)
+            .addMigrations(upgrade1, upgrade2, upgrade3)
             .allowMainThreadQueries()
             .build()
             .let {
@@ -270,5 +281,21 @@ class TestStorage {
                 assertEquals(3, org.json.JSONArray(s.sets().single().tags).length())
                 it.close()
             }
+    }
+
+    @Test
+    fun legacyMatchesAreNeverAttributedToAnUnconfirmedImport() {
+        val app = RuntimeEnvironment.getApplication()
+        val s = db.store()
+        s.insert(listOf(Follow(parent, "import:kind3")))
+        val event = Event(child, key, 1, 3, arrayOf(arrayOf("p", parent)), "", "a".repeat(128))
+        s.cache(listOf(Cached(child, event.toJson(), "wss://example.org", 1, 3, key, 1, "[]")))
+        app.prefs().edit().putString("old@example.org", key).apply()
+        val matches = s.sources(app, s.follows(), emptyList()).forAuthor(parent)
+        assertTrue(matches.any { it.possible && "old@example.org" in it.title })
+        assertTrue(matches.any { "unknown" in it.title })
+        assertTrue(s.origins().isEmpty())
+        assertEquals(ImportSummary(1, 0), s.applySeed(event, "old@example.org"))
+        assertFalse(s.sources(app, s.follows(), emptyList()).forAuthor(parent).single().possible)
     }
 }

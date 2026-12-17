@@ -287,7 +287,7 @@ class Relays(private val context: Context, private val store: Store, initial: Li
             )
     }
 
-    suspend fun importSeed(identity: PublicIdentity): ImportSummary {
+    suspend fun importSeed(identity: PublicIdentity, label: String): ImportSummary {
         val key = identity.key
         // A single REQ can resolve both records on a fallback or NIP-05 relay.
         val first = (identity.relays.take(1) + fallback).distinct().take(3)
@@ -309,7 +309,7 @@ class Relays(private val context: Context, private val store: Store, initial: Li
                 ?: throw ImportProblem(
                     "Public key found, but no verified follow list was available. Retry or check fallback relays in Settings."
                 )
-        return store.applySeed(list)
+        return store.applySeed(list, label)
     }
 
     suspend fun conversation(ids: List<String>): List<Event> {
