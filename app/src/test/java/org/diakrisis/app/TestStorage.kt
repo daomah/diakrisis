@@ -433,4 +433,45 @@ class TestStorage {
         assertFalse(after.first().why.contains("acted on"))
         assertEquals(1, store.actions().size)
     }
+
+    @Test
+    fun coldCacheSkipsInactiveAuthorsButKeepsRolloverAndPersonalizedContext() {
+        val store = db.store()
+        val posts =
+            (1..5).map {
+                Event(
+                    it.toString(16).padStart(64, '0'),
+                    if (it < 3) key else parent,
+                    now() - it,
+                    1,
+                    emptyArray(),
+                    "A long post about different topics $it",
+                    "a".repeat(128),
+                )
+            }
+        store.cache(
+            posts.map {
+                Cached(
+                    it.id,
+                    it.toJson(),
+                    "wss://example.org",
+                    now(),
+                    it.kind,
+                    it.pubKey,
+                    it.createdAt,
+                    "[]",
+                )
+            }
+        )
+        store.replace(Issue(100, 100, 3), listOf(Card(posts.last().id, "carried")))
+        val active = listOf(key)
+        val cold = store.forRanking(active, 0)
+        assertEquals(3, cold.size)
+        val expected = recommend(store, posts, active, 3)
+        assertEquals(expected.map { it.id }, recommend(store, cold, active, 3).map { it.id })
+        assertTrue(expected.first().rolled)
+        store.save(LocalAction(7, "[]", "+", posts.first().id, createdAt = 50))
+        assertEquals(5, store.forRanking(active, 0).size)
+        assertEquals(3, store.forRanking(active, 0, 50).size)
+    }
 }

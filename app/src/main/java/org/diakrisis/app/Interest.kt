@@ -59,8 +59,10 @@ fun topics(text: String): Set<String> {
 data class Evidence(val multiplier: Double, val reasons: List<String>)
 
 class Interest(documents: List<Candidate>, mine: Signals) {
-    private val byId = documents.associateBy { it.id }
-    private val frequency = documents.flatMap { it.terms }.groupingBy { it }.eachCount()
+    private val byId = if (mine.isEmpty()) emptyMap() else documents.associateBy { it.id }
+    private val frequency =
+        if (mine.isEmpty()) emptyMap()
+        else documents.asSequence().flatMap { it.terms }.groupingBy { it }.eachCount()
     private val idf = frequency.mapValues { ln((documents.size + 1.0) / (it.value + 1.0)) + 1 }
     private val authors = mutableMapOf<String, Int>()
     private val interest = mutableMapOf<String, Double>()

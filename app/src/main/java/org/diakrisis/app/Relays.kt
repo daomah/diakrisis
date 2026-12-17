@@ -59,10 +59,16 @@ fun Store.related(ids: List<String>) = ids.distinct().chunked(800).flatMap { byI
 
 fun Store.forRanking(authors: List<String>, offset: Int, resetAt: Long = 0): List<Event> {
     val batch = authorBatches(authors, offset).flatten()
-    val graph =
-        if (actions().any { it.kind in weights && it.createdAt > resetAt })
-            authored(listOf(3), batch)
-        else emptyList()
+    if (actions().none { it.kind in weights && it.createdAt > resetAt }) {
+        // With no taste signals, only active authors can supply fresh cards. Keep
+        // the same recency window and all held cards for rollover and references.
+        val active = authors.toHashSet()
+        val ids = recentIndex(3000).filter { it.pubkey in active }.map { it.id }
+        val indexed = related(ids).associateBy { it.id }
+        return (authored(listOf(10002), batch) + kept().decode() + ids.mapNotNull(indexed::get))
+            .latest()
+    }
+    val graph = authored(listOf(3), batch)
     val directory = authored(listOf(10002), batch + graph.secondDegree(batch))
     return (directory + graph + kept().decode() + recent(3000).decode()).latest()
 }
@@ -389,7 +395,8 @@ class Relays(
         val notes = ids.mapNotNull { cached[it] }
         val refs = notes.flatMap { references(it.content) }
         val quotes = refs.filterNot { it.profile }.map { it.hex }.distinct().take(40)
-        val missing = quotes.filterNot { it in cached }
+        val local = store.related(quotes.filterNot { it in cached }).associateBy { it.id }
+        val missing = quotes.filterNot { it in cached || it in local }
         val resolved =
             if (missing.isEmpty()) emptyList()
             else
@@ -398,7 +405,7 @@ class Relays(
                     listOf(Filter(ids = missing, kinds = listOf(1, 30023), limit = missing.size)),
                     Phase.Quotes,
                 )
-        val all = notes + quotes.mapNotNull { cached[it] } + resolved
+        val all = notes + quotes.mapNotNull { cached[it] ?: local[it] } + resolved
         val known = cached.values.filter { it.kind == 0 }.map { it.pubKey }.toSet()
         val people =
             (all.map { it.pubKey } +

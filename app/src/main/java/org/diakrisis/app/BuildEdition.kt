@@ -106,12 +106,23 @@ fun recommend(
                 if (name.isEmpty()) null else profile.pubKey to name
             }
             .toMap()
+    val followed = authors.toHashSet()
+    val previous =
+        if (testList || db.current()?.testList == true) emptyList()
+        else db.slots().map { it.card }.filter { it.id in eligible }
+    val carry = previous.filter { !it.seen && !it.rolled }.map { it.id }.toSet()
+    // Once personalized, preserve the full corpus for term frequencies and overlap.
+    val documents =
+        if (mine.isNotEmpty()) notes
+        else
+            notes.filter {
+                it.id in carry || (it.pubKey in followed && it.id !in shown)
+            }
     report?.step(Step.Curators)
     return edition(
         size,
-        if (testList || db.current()?.testList == true) emptyList()
-        else db.slots().map { it.card }.filter { it.id in eligible },
-        notes
+        previous,
+        documents
             .map {
                 Candidate(
                     it.id,
@@ -123,7 +134,7 @@ fun recommend(
                 )
             }
             .also { report?.step(Step.Topics) },
-        authors.toSet(),
+        followed,
         mine,
         public,
         now(),

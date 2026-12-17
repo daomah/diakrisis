@@ -25,6 +25,8 @@ fun Event.valid() = runCatching {
 }
     .getOrDefault(false)
 
+data class CachedAuthor(val id: String, val pubkey: String)
+
 @Entity(indices = [Index("kind", "pubkey"), Index("createdAt"), Index("fetched")])
 data class Cached(
     @PrimaryKey val id: String,
@@ -129,6 +131,11 @@ abstract class Store {
 
     @Query("SELECT * FROM Cached WHERE id IN (:ids)")
     abstract fun byIds(ids: List<String>): List<Cached>
+
+    @Query(
+        "SELECT id,pubkey FROM Cached WHERE kind IN (1,30023) ORDER BY createdAt DESC LIMIT :count"
+    )
+    abstract fun recentIndex(count: Int): List<CachedAuthor>
 
     @Query("SELECT * FROM Cached WHERE kind IN (1,30023) ORDER BY createdAt DESC LIMIT :count")
     abstract fun recent(count: Int): List<Cached>
