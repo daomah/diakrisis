@@ -76,7 +76,7 @@ fun publicAddress(address: InetAddress): Boolean {
         !(a == 198 && b in 18..19)
 }
 
-fun previewable(url: String): Boolean = runCatching {
+internal fun publicWebUrl(url: String): Boolean = runCatching {
     val uri = URI(url)
     val host = uri.host?.lowercase()?.trimEnd('.') ?: return false
     url.length <= 2048 &&
@@ -86,14 +86,34 @@ fun previewable(url: String): Boolean = runCatching {
         '.' in host &&
         ':' !in host &&
         host.any { it.isLetter() } &&
-        listOf(".local", ".internal", ".localhost", ".onion").none { host.endsWith(it) } &&
+        listOf(".local", ".internal", ".localhost", ".onion").none { host.endsWith(it) }
+}
+    .getOrDefault(false)
+
+fun previewable(url: String): Boolean = runCatching {
+    val uri = URI(url)
+    publicWebUrl(url) &&
         !uri.path.orEmpty().substringAfterLast('.').lowercase().let {
-            it in setOf("jpeg", "jpg", "png", "gif", "webp", "mp4", "mp3", "pdf", "svg")
+            it in
+                setOf(
+                    "jpeg",
+                    "jpg",
+                    "png",
+                    "gif",
+                    "webp",
+                    "avif",
+                    "heic",
+                    "heif",
+                    "mp4",
+                    "mp3",
+                    "pdf",
+                    "svg",
+                )
         }
 }
     .getOrDefault(false)
 
-private val previewClient by lazy {
+internal val previewClient by lazy {
     OkHttpClient.Builder()
         .proxy(Proxy.NO_PROXY)
         .followRedirects(false)

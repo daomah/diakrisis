@@ -41,7 +41,7 @@ fun references(source: String) = token.findAll(source).take(64).mapNotNull(::dec
 
 private val imageUrl =
     Regex(
-        """https://[^\s<>]+?\.(?:jpe?g|png|webp|gif)(?:\?[^\s<>]*)?(?=$|[\s,.)!?])""",
+        """https://[^\s<>]+?\.(?:jpe?g|png|webp|gif|avif|heic|heif)(?:[?#][^\s<>]*)?(?=$|[\s,.)!?])""",
         RegexOption.IGNORE_CASE,
     )
 

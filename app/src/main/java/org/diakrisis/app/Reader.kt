@@ -1,6 +1,5 @@
 package org.diakrisis.app
 
-import android.graphics.BitmapFactory
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.BasicTextField
@@ -20,7 +19,6 @@ import androidx.core.net.toUri
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import java.net.URL
 import javax.net.ssl.HttpsURLConnection
-import kotlinx.coroutines.*
 import org.commonmark.node.*
 import org.commonmark.parser.IncludeSourceSpans
 import org.commonmark.parser.Parser
@@ -110,35 +108,6 @@ fun remoteBytes(url: String, limit: Int): ByteArray {
     } finally {
         connection.disconnect()
     }
-}
-
-@Composable
-fun RemoteImage(url: String, modifier: Modifier, showStatus: Boolean = false) {
-    var attempt by remember(url) { mutableIntStateOf(0) }
-    var finished by remember(url, attempt) { mutableStateOf(false) }
-    val image by
-        produceState<ImageBitmap?>(null, url, attempt) {
-            value =
-                withContext(Dispatchers.IO) {
-                    runCatching {
-                        val bytes = remoteBytes(url, 4_000_000)
-                        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
-                        require(opts.outWidth in 1..8000 && opts.outHeight in 1..8000)
-                        opts.inSampleSize =
-                            (maxOf(opts.outWidth, opts.outHeight) / 800).coerceAtLeast(1)
-                        opts.inJustDecodeBounds = false
-                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)?.asImageBitmap()
-                    }
-                        .getOrNull()
-                }
-            finished = true
-        }
-    image?.let { Image(it, "Remote image", modifier) }
-        ?: if (showStatus) {
-            if (!finished) Text("Loading image…")
-            else TextButton({ attempt++ }) { Text("Image unavailable · Retry") }
-        } else Unit
 }
 
 data class Article(
