@@ -11,8 +11,8 @@ android {
         applicationId = 'org.diakrisis.app'
         minSdk = 26
         targetSdk = 37
-        versionCode = 6
-        versionName = '0.1.0-alpha.6'
+        versionCode = 7
+        versionName = '0.1.0-alpha.7'
     }
     dependenciesInfo { includeInApk = false; includeInBundle = false }
     buildTypes { release { vcsInfo.include = false } }
@@ -25,6 +25,7 @@ android {
 }
 ksp { arg('room.schemaLocation', "$projectDir/schemas") }
 dependencies {
+    implementation "com.squareup.okhttp3:okhttp:5.5.1"
     implementation 'com.vitorpamplona.quartz:quartz:2.15.1'
     implementation 'org.commonmark:commonmark:0.33.0'
     implementation 'androidx.activity:activity-compose:1.13.0'
@@ -39,6 +40,3 @@ dependencies {
 }
 
 android.testOptions.unitTests.includeAndroidResources = true
-dependencies {
-    testImplementation 'org.robolectric:robolectric:4.18.1'
-}

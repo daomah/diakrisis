@@ -105,33 +105,53 @@ class Relays(private val context: Context, private val store: Store, initial: Li
 
     companion object {
         private val connections = Semaphore(3)
-    }
-
-    private val blocked = ConcurrentHashMap.newKeySet<String>()
-    private val fallback =
-        context.prefs().getString("relays", defaults)!!.split(" ").filter { it.isRelay() }.take(3)
-    private val client =
-        NostrClient(transport()).apply {
-            addConnectionListener(
-                object : RelayConnectionListener {
-                    override suspend fun onIncomingMessage(
-                        relay: IRelayClient,
-                        msgStr: String,
-                        msg: Message,
-                    ) {
-                        if (msg is ClosedMessage && msg.message.startsWith("auth-required")) {
-                            blocked.add(relay.url.url.trimEnd('/'))
-                            Log.i("Diakrisis", "Skipping a relay that requires AUTH")
+        private val blocked = ConcurrentHashMap.newKeySet<String>()
+        private var leases = 0
+        private val shared by lazy {
+            NostrClient(transport()).apply {
+                addConnectionListener(
+                    object : RelayConnectionListener {
+                        override suspend fun onIncomingMessage(
+                            relay: IRelayClient,
+                            msgStr: String,
+                            msg: Message,
+                        ) {
+                            if (msg is ClosedMessage && msg.message.startsWith("auth-required")) {
+                                blocked.add(relay.url.url.trimEnd('/'))
+                                Log.i("Diakrisis", "Skipping a relay that requires AUTH")
+                            }
                         }
                     }
-                }
-            )
-            connect()
+                )
+            }
         }
+
+        @Synchronized
+        private fun acquire(): NostrClient {
+            if (leases == 0) {
+                blocked.clear()
+                shared.connect()
+            }
+            leases++
+            return shared
+        }
+
+        @Synchronized
+        private fun release() {
+            if (--leases == 0) shared.disconnect()
+        }
+    }
+
+    private val fallback =
+        context.prefs().getString("relays", defaults)!!.split(" ").filter { it.isRelay() }.take(3)
+    private val client = acquire()
+    private val closed = java.util.concurrent.atomic.AtomicBoolean()
     private var budget = 24
     private var relayWaitMs = 5500L
 
-    override fun close() = client.close()
+    override fun close() {
+        if (closed.compareAndSet(false, true)) release()
+    }
 
     private suspend fun query(urls: List<String>, filters: List<Filter>): List<Event> =
         request(urls.distinct().filter { available(it) }.take(3).map { it to filters })

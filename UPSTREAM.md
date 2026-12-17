@@ -10,4 +10,4 @@ BasicOkHttpWebSocket.Builder { okhttp3.OkHttpClient() }
 
 The builder is in `com.vitorpamplona.quartz.nip01Core.relay.sockets.okhttp`. Its constructor requires a client supplier. The Android module metadata lists OkHttp in androidRuntimeElements but omits it from androidApiElements. Compare the debugCompileClasspath and debugRuntimeClasspath dependency reports. The client is packaged but unavailable to the Kotlin compiler through Quartz alone.
 
-A default client factory or an API dependency would make this easier. The current adapter binds the existing runtime client reflectively, with redirects disabled. Keep the socket factory test when upgrading and check any future shrinking rules.
+A default client factory or an API dependency would make this easier. As of Alpha 7 the app pins the same OkHttp 5.5.1 dependency directly, with redirects disabled. Keep the socket factory test when upgrading.
