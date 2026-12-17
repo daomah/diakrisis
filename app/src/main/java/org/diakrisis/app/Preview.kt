@@ -183,13 +183,24 @@ fun PreviewPreference() {
 }
 
 @Composable
-fun LinkPreviews(text: String, visible: Boolean, sensitive: Boolean) {
+fun LinkPreviews(
+    text: String,
+    visible: Boolean,
+    sensitive: Boolean,
+    images: Set<String> = emptySet(),
+) {
     if (!visible) return
     val automatic = LocalContext.current.automaticPreviews() && !sensitive
     val handler = LocalUriHandler.current
     val urls =
-        remember(text) {
-            webUrls(text).map { it.second }.filter(::previewable).distinct().take(2).toList()
+        remember(text, images) {
+            webUrls(text)
+                .map { it.second }
+                .filterNot { it in images }
+                .filter(::previewable)
+                .distinct()
+                .take(2)
+                .toList()
         }
     urls.forEach { url ->
         key(url) {

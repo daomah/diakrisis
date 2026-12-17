@@ -53,7 +53,13 @@ fun Shelf.readable(source: String, compactImages: Boolean = true): String =
     }
 
 @Composable
-fun NoteBody(source: String, s: Shelf, autoImages: Boolean = false) {
+fun NoteBody(
+    source: String,
+    s: Shelf,
+    autoImages: Boolean = false,
+    declared: Set<String> = emptySet(),
+) {
+    val permissions = remember(source) { ImagePermissions() }
     val parts =
         remember(source) {
             token
@@ -67,7 +73,7 @@ fun NoteBody(source: String, s: Shelf, autoImages: Boolean = false) {
     var offset = 0
     parts.forEach { (range, id) ->
         val before = prose(source.substring(offset, range.first))
-        if (before.isNotEmpty()) Prose(before, s, autoImages)
+        if (before.isNotEmpty()) Prose(before, s, autoImages, permissions, declared)
         val quote = s.events[id]
         Column(
             Modifier.fillMaxWidth()
@@ -92,11 +98,17 @@ fun NoteBody(source: String, s: Shelf, autoImages: Boolean = false) {
         offset = range.last + 1
     }
     val tail = prose(source.substring(offset))
-    if (tail.isNotEmpty()) Prose(tail, s, autoImages)
+    if (tail.isNotEmpty()) Prose(tail, s, autoImages, permissions, declared)
 }
 
 @Composable
-private fun Prose(text: String, s: Shelf, autoImages: Boolean) {
+private fun Prose(
+    text: String,
+    s: Shelf,
+    autoImages: Boolean,
+    permissions: ImagePermissions,
+    declared: Set<String>,
+) {
     @Composable
     fun paragraph(value: String) {
         if (value.isNotBlank())
@@ -108,17 +120,23 @@ private fun Prose(text: String, s: Shelf, autoImages: Boolean) {
             )
     }
     var start = 0
-    for (match in imageUrl.findAll(text)) {
-        paragraph(text.substring(start, match.range.first))
-        val url = match.value
-        key(url, match.range.first) {
+    for ((position, url) in webUrls(text)) {
+        if (url !in declared && !imageUrl.matches(url)) continue
+        paragraph(text.substring(start, position))
+        key(url, position) {
             var load by remember { mutableStateOf(false) }
             val host = url.toUri().host.orEmpty()
             val label = if (host.length > 32) "…" + host.takeLast(31) else host
-            if (load || autoImages) RemoteImage(url, Modifier.fillMaxWidth(), showStatus = true)
+            if (load || autoImages)
+                RemoteImage(
+                    url,
+                    Modifier.fillMaxWidth(),
+                    showStatus = true,
+                    permissions = permissions,
+                )
             else TextButton({ load = true }) { Text("Load image · $label") }
         }
-        start = match.range.last + 1
+        start = position + url.length
     }
     paragraph(text.substring(start))
 }
@@ -150,3 +168,15 @@ internal fun profileText(s: Shelf, source: String, compactImages: Boolean = true
         append(linkedText(text.substring(offset)))
     }
 }
+
+// NIP-92 can identify extensionless media without probing arbitrary links.
+fun declaredImages(tags: Array<Array<String>>): Set<String> =
+    tags
+        .asSequence()
+        .filter {
+            it.firstOrNull() == "imeta" && it.any { field -> field.startsWith("m image/", true) }
+        }
+        .mapNotNull { tag -> tag.firstOrNull { it.startsWith("url ") }?.removePrefix("url ") }
+        .filter(::publicWebUrl)
+        .take(32)
+        .toSet()

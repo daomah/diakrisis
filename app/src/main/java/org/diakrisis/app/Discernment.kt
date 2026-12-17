@@ -27,7 +27,17 @@ fun Discernment(
     rename: (String, String) -> Unit = { _, _ -> },
 ) {
     val categories =
-        listOf("Later", "Lists", "Highlights", "Would boost", "Reactions", "Follows", "Completed")
+        listOf(
+            "Later",
+            "Lists",
+            "Highlights",
+            "Would boost",
+            "Reactions",
+            "Follows",
+            "Completed",
+            "Curators",
+            "Feedback",
+        )
     var category by remember { mutableStateOf("Later") }
     val filtered =
         s.actions.filter {
@@ -38,6 +48,8 @@ fun Discernment(
                 "Highlights" -> it.kind == 9802
                 "Would boost" -> it.kind == 6 || it.kind == 16
                 "Reactions" -> it.kind == 7
+                "Curators" -> it.kind == TRUST
+                "Feedback" -> it.kind == LESS
                 else -> it.kind == 30000
             }
         }
@@ -87,6 +99,20 @@ fun Discernment(
             }
         items(filtered, key = { it.localId }) { a ->
             val note = s.events[a.target]
+            if (a.kind == TRUST || a.kind == LESS) {
+                HorizontalDivider()
+                if (a.kind == TRUST) {
+                    ProfileName(s, a.target)
+                    if (a.content.isNotBlank()) Text(a.content)
+                } else {
+                    Text(feedbackLabel(a, s))
+                    if (note != null) ContentGate(note) { Text(s.readable(note.content).take(160)) }
+                }
+                TextButton({ delete(a) }) {
+                    Text(if (a.kind == TRUST) "Remove trust" else "Undo feedback")
+                }
+                return@items
+            }
             var edit by remember { mutableStateOf(false) }
             var text by
                 remember(a) { mutableStateOf(if (a.kind == 30003) a.listName() else a.content) }

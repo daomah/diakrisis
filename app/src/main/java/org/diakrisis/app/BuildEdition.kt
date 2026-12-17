@@ -30,7 +30,21 @@ fun List<Pair<String, Int>>.signals() =
     groupBy({ it.first }, { it.second }).mapValues { it.value.max() }
 
 // These projections are local ranking inputs, never signed events.
-data class ActivityTags(val pubkey: String, val kind: Int, val tags: String)
+fun String.negativeReaction() = trim() == "-" || trim().startsWith("👎")
+
+data class ActivityTags(
+    val pubkey: String,
+    val kind: Int,
+    val tags: String,
+    val reactionJson: String?,
+) {
+    fun negative(): Boolean {
+        val json = reactionJson ?: return false
+        if ("-" !in json && "👎" !in json && "\\u" !in json) return false
+        return runCatching { org.json.JSONObject(json).optString("content").negativeReaction() }
+            .getOrDefault(false)
+    }
+}
 
 fun Store.curatorSignals(
     keys: List<String>,
@@ -41,6 +55,7 @@ fun Store.curatorSignals(
     val seen = hashSetOf<Triple<String, Int, String>>()
     val result = mutableMapOf<String, MutableMap<String, Int>>()
     for (row in activity(weights.keys.toList(), keys, since)) {
+        if (row.negative()) continue
         val tags = org.json.JSONArray(row.tags)
         val targets = mutableListOf<String>()
         var identifier: String? = null
@@ -60,7 +75,7 @@ fun Store.curatorSignals(
             if (!seen.add(key)) continue
         }
         val signals = result.getOrPut(row.pubkey) { mutableMapOf() }
-        for (target in targets) signals[target] =
+        for (target in (if (row.kind == 7) targets.takeLast(1) else targets)) signals[target] =
             maxOf(signals[target] ?: 0, weights.getValue(row.kind))
     }
     return result
@@ -81,8 +96,10 @@ fun recommend(
     val shown = db.history().toHashSet()
     val eligible = notes.map { it.id }.toSet()
     val ids = notes.filter { it.kind == 30023 }.associate { it.address to it.id }
+    val preferences = db.actions()
+    val trusted = preferences.trusted()
     val mine =
-        db.actions()
+        preferences
             .filter { it.createdAt > resetAt }
             .mapNotNull { action ->
                 weights[action.kind]?.let { (ids[action.address] ?: action.target) to it }
@@ -90,7 +107,15 @@ fun recommend(
             .signals()
     val batch = authorBatches(authors, offset).flatten()
     val graph = if (mine.isEmpty()) emptyList() else (batch + events.secondDegree(batch)).distinct()
-    val public = db.curatorSignals(graph, ids, now() - 30 * 86400L)
+    val since = now() - 30 * 86400L
+    val public =
+        db.curatorSignals(graph, ids, since) +
+            trusted
+                .chunked(80)
+                .flatMap { db.curatorSignals(it, ids, since).entries }
+                .associate { it.toPair() }
+    val targets = public.values.flatMap { it.keys }.toSet()
+    val feedbackIds = preferences.filter { it.kind == LESS }.map { it.target }.toSet()
     val names =
         db.authored(listOf(0), public.keys.toList())
             .mapNotNull { profile ->
@@ -116,7 +141,10 @@ fun recommend(
         if (mine.isNotEmpty()) notes
         else
             notes.filter {
-                it.id in carry || (it.pubKey in followed && it.id !in shown)
+                it.id in carry ||
+                    it.id in targets ||
+                    it.id in feedbackIds ||
+                    (it.pubKey in followed && it.id !in shown)
             }
     report?.step(Step.Curators)
     return edition(
@@ -139,8 +167,13 @@ fun recommend(
         public,
         now(),
         shown,
-        names,
+        names +
+            preferences
+                .filter { it.kind == TRUST && it.content.isNotBlank() }
+                .associate { it.target to it.content },
         sources,
+        trusted,
+        preferences.filter { it.createdAt > resetAt },
     )
 }
 
@@ -269,9 +302,10 @@ class BuildEdition(private val context: Context, params: WorkerParameters) :
                 try {
                     val seeds = context.starters().map { it.aTag() }
                     val rows = store.follows()
+                    val trusted = store.actions().trusted()
                     val packs = store.packs()
                     val sources =
-                        if (rows.isNotEmpty())
+                        if (rows.isNotEmpty() || trusted.isNotEmpty())
                             store
                                 .sources(context, rows, packs)
                                 .enabled(
@@ -297,7 +331,7 @@ class BuildEdition(private val context: Context, params: WorkerParameters) :
                     val authors =
                         if (rows.isEmpty()) active.toList()
                         else rows.map { it.pubkey }.filter { it in active }
-                    if (authors.isEmpty()) return@withLock Result.failure()
+                    if (authors.isEmpty() && trusted.isEmpty()) return@withLock Result.failure()
                     val offsetKey = if (testList) "testOffset" else "sourceOffset"
                     val offset = prefs.getInt(offsetKey, 0)
                     val resetAt = prefs.getLong("resetAt", 0)
@@ -349,7 +383,7 @@ class BuildEdition(private val context: Context, params: WorkerParameters) :
                             prefs.edit {
                                 putInt(
                                     offsetKey,
-                                    (offset + advance).mod(authors.size),
+                                    (offset + advance).mod(maxOf(1, authors.size, trusted.size)),
                                 )
                             }
                             val ready = elapsedRealtime()

@@ -25,6 +25,7 @@ data class Candidate(
     val text: String = "",
     val hashtags: List<String> = emptyList(),
 ) {
+    val shape = if (article) null else templateShape(text)
     val terms =
         topics(text) + hashtags.take(12).map { it.lowercase().take(32) }.filter { it.isNotBlank() }
 }
@@ -35,6 +36,7 @@ data class Card(
     val window: Boolean = false,
     val rolled: Boolean = false,
     val seen: Boolean = false,
+    val curator: String? = null,
 )
 
 typealias Signals = Map<String, Int>
@@ -56,28 +58,39 @@ fun edition(
     shown: Set<String> = emptySet(),
     names: Map<String, String> = emptyMap(),
     sources: Sources = Sources(),
+    trusted: Set<String> = emptySet(),
+    preferences: List<LocalAction> = emptyList(),
 ): List<Card> {
+    val feedback = Feedback(preferences, candidates)
     val carry = previous.filter { !it.seen && !it.rolled }.take(size).map { it.copy(rolled = true) }
     val known = previous.map { it.id }.toSet() + shown
     val interest = Interest(candidates, mine)
     val affinity =
         public
-            .mapValues { (_, actions) ->
-                max(overlap(mine, actions), interest.thematicOverlap(actions))
+            .mapValues { (key, actions) ->
+                val learned = max(overlap(mine, actions), interest.thematicOverlap(actions))
+                // The direct-follow baseline is .01. A chosen reaction nearly doubles
+                // it at cold start, while a highlight adds four times that lift.
+                if (key in trusted) max(.008, learned) else learned
             }
             .filterValues { it > 0 }
-    val top = affinity.values.maxOrNull() ?: 0.0
+    val top = affinity.filterKeys { it !in trusted }.values.maxOrNull() ?: 0.0
     val byTarget = mutableMapOf<String, MutableList<Pair<String, Double>>>()
     affinity.forEach { (person, agreement) ->
         public.getValue(person).forEach { (id, weight) ->
-            byTarget.getOrPut(id) { mutableListOf() }.add(person to agreement * weight)
+            byTarget
+                .getOrPut(id) { mutableListOf() }
+                .add(person to agreement * weight * (if (person in feedback.curators) .15 else 1.0))
         }
     }
     val eligible =
         candidates
             .distinctBy { it.id }
             .filter {
-                it.id !in known && it.time <= now && (it.author in follows || it.id in byTarget)
+                !feedback.excluded(it) &&
+                    it.id !in known &&
+                    it.time <= now &&
+                    (it.author in follows || it.id in byTarget)
             }
     // Equal timestamps share the same recency rank. This is independent of the final score.
     val rank = mutableMapOf<Long, Int>()
@@ -87,7 +100,9 @@ fun edition(
             .forEachIndexed { i, item -> rank.putIfAbsent(item.time, i + 1) }
     val ranked = eligible.map { note ->
         val voters = byTarget[note.id].orEmpty()
-        val moderate = voters.filter { affinity.getValue(it.first) / top in 0.2..0.4 }
+        val moderate = voters.filter {
+            it.first !in trusted && top > 0 && affinity.getValue(it.first) / top in 0.2..0.4
+        }
         val window = moderate.isNotEmpty()
         val evidence = interest.evidence(note)
         val best = (if (window) moderate else voters).maxByOrNull { it.second }?.first
@@ -106,7 +121,10 @@ fun edition(
                         else -> "reacted to"
                     }
                 val curator = names[best] ?: "Curator " + best.take(8)
-                add("$curator $action this.")
+                add(
+                    if (best in trusted) "$curator, a curator you chose, $action this."
+                    else "$curator $action this."
+                )
                 val via = sources.describe(best)
                 if (via.isNotBlank()) add("Curator source · $via")
             }
@@ -131,7 +149,11 @@ fun edition(
             .joinToString("\n")
         val score = 0.01 + voters.sumOf { it.second }
         val decay = 1.0 / (1.0 + (now - note.time) / 86400.0)
-        Scored(Card(note.id, why, window), note, score * decay * evidence.multiplier)
+        Scored(
+            Card(note.id, why, window, curator = best),
+            note,
+            score * decay * evidence.multiplier * feedback.factor(note),
+        )
     }
     val quota =
         ((size * .15).roundToInt() - carry.count { it.window }).coerceIn(0, size - carry.size)

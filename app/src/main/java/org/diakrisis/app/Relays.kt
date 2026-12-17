@@ -59,7 +59,8 @@ fun Store.related(ids: List<String>) = ids.distinct().chunked(800).flatMap { byI
 
 fun Store.forRanking(authors: List<String>, offset: Int, resetAt: Long = 0): List<Event> {
     val batch = authorBatches(authors, offset).flatten()
-    if (actions().none { it.kind in weights && it.createdAt > resetAt }) {
+    val trusted = actions().trusted()
+    if (trusted.isEmpty() && actions().none { it.kind in weights && it.createdAt > resetAt }) {
         // With no taste signals, only active authors can supply fresh cards. Keep
         // the same recency window and all held cards for rollover and references.
         val active = authors.toHashSet()
@@ -69,7 +70,7 @@ fun Store.forRanking(authors: List<String>, offset: Int, resetAt: Long = 0): Lis
             .latest()
     }
     val graph = authored(listOf(3), batch)
-    val directory = authored(listOf(10002), batch + graph.secondDegree(batch))
+    val directory = authored(listOf(10002), batch + graph.secondDegree(batch) + trusted)
     return (directory + graph + kept().decode() + recent(3000).decode()).latest()
 }
 
@@ -342,6 +343,36 @@ class Relays(
         label: String,
         refresh: Boolean = false,
     ): ImportSummary {
+        val list = seedEvent(identity, refresh)
+        return if (refresh) store.refreshSeed(list) else store.applySeed(list, label)
+    }
+
+    suspend fun curatorPreview(identity: PublicIdentity): Boolean {
+        val key = identity.key
+        val urls = (identity.relays.take(1) + outbox(listOf(key))).distinct()
+        query(
+            urls,
+            listOf(
+                Filter(authors = listOf(key), kinds = weights.keys.toList(), limit = 50),
+                Filter(authors = listOf(key), kinds = listOf(0), limit = 1),
+            ),
+            Phase.Activity,
+        )
+        return store.activity(weights.keys.toList(), listOf(key), now() - 30 * 86400L).any { row ->
+            if (row.negative()) return@any false
+            val tags = org.json.JSONArray(row.tags)
+            (0 until tags.length()).any hasTarget@{ i ->
+                val pair = tags.optJSONArray(i) ?: return@hasTarget false
+                when (pair.optString(0)) {
+                    "e" -> pubkeyPattern.matches(pair.optString(1))
+                    "a" -> pair.optString(1).startsWith("30023:")
+                    else -> false
+                }
+            }
+        }
+    }
+
+    suspend fun seedEvent(identity: PublicIdentity, refresh: Boolean = false): Event {
         val key = identity.key
         // A single REQ can resolve both records on a fallback or NIP-05 relay.
         val first = (identity.relays.take(1) + fallback).distinct().take(3)
@@ -369,9 +400,8 @@ class Relays(
                 )
         if (refresh) {
             if (!received) throw ImportProblem("No verified reply. This source is unchanged.")
-            return store.refreshSeed(list)
         }
-        return store.applySeed(list, label)
+        return list
     }
 
     suspend fun conversation(ids: List<String>): List<Event> {
@@ -397,28 +427,37 @@ class Relays(
         val quotes = refs.filterNot { it.profile }.map { it.hex }.distinct().take(40)
         val local = store.related(quotes.filterNot { it in cached }).associateBy { it.id }
         val missing = quotes.filterNot { it in cached || it in local }
-        val resolved =
-            if (missing.isEmpty()) emptyList()
-            else
-                query(
-                    fallback,
-                    listOf(Filter(ids = missing, kinds = listOf(1, 30023), limit = missing.size)),
-                    Phase.Quotes,
-                )
-        val all = notes + quotes.mapNotNull { cached[it] ?: local[it] } + resolved
-        val known = cached.values.filter { it.kind == 0 }.map { it.pubKey }.toSet()
-        val people =
-            (all.map { it.pubKey } +
-                    all.flatMap { references(it.content) }.filter { it.profile }.map { it.hex })
+        val initial = notes + quotes.mapNotNull { cached[it] ?: local[it] }
+        fun people(events: List<Event>) =
+            (events.map { it.pubKey } +
+                    events.flatMap { references(it.content) }.filter { it.profile }.map { it.hex })
                 .distinct()
-                .filterNot { it in known }
-                .take(100)
-        if (people.isNotEmpty())
+        suspend fun loadProfiles(keys: List<String>) {
+            if (keys.isEmpty()) return
+            val recent = store.recentAuthors(0, keys, now() - 7 * 86400L).toSet()
+            val needed = keys.filterNot { it in recent }
+            if (needed.isEmpty()) return
             query(
-                (routes(people, cached.values.toList()).take(1) + fallback).distinct(),
-                listOf(Filter(authors = people, kinds = listOf(0), limit = people.size)),
+                (routes(needed, cached.values.toList()).take(1) + fallback).distinct(),
+                listOf(Filter(authors = needed, kinds = listOf(0), limit = needed.size)),
                 Phase.Profiles,
             )
+        }
+        val first = (people(initial) + cards.mapNotNull { it.curator }).distinct().take(100)
+        coroutineScope {
+            launch { loadProfiles(first) }
+            if (missing.isNotEmpty()) {
+                val resolved =
+                    query(
+                        fallback,
+                        listOf(
+                            Filter(ids = missing, kinds = listOf(1, 30023), limit = missing.size)
+                        ),
+                        Phase.Quotes,
+                    )
+                loadProfiles((people(resolved) - first.toSet()).take(100 - first.size))
+            }
+        }
     }
 
     suspend fun fetch(
@@ -427,12 +466,18 @@ class Relays(
         offset: Int = 0,
         resetAt: Long = 0,
     ) {
-        if (people.isEmpty() || fallback.isEmpty()) return
+        val trusted =
+            store.actions().trusted().toList().let { keys ->
+                if (keys.size <= 80) keys else List(80) { keys[(offset + it) % keys.size] }
+            }
+        if ((people.isEmpty() && trusted.isEmpty()) || fallback.isEmpty()) return
         val batches = authorBatches(people, offset)
         val authors = batches.flatten()
-        val includeGraph = store.actions().any { it.kind in weights && it.createdAt > resetAt }
+        val includeGraph =
+            authors.isNotEmpty() &&
+                store.actions().any { it.kind in weights && it.createdAt > resetAt }
         if (manual || !includeGraph) relayWaitMs = 2000L
-        val urls = outbox(authors)
+        val urls = outbox((authors + trusted).distinct())
         // Bound slow relay batches individually so curator activity and its referenced
         // posts can be resolved before the overall deadline.
         relayWaitMs =
@@ -464,12 +509,15 @@ class Relays(
         val known = if (includeGraph) buildEvents().secondDegree(authors) else emptyList()
         coroutineScope {
             val posts = async { request(requests, Phase.Posts) }
-            if (includeGraph) {
-                val second = known.ifEmpty {
-                    posts.await()
-                    buildEvents().secondDegree(authors)
-                }
-                fetchActivity(authors, second, urls)
+            if (includeGraph || trusted.isNotEmpty()) {
+                val second =
+                    if (!includeGraph || trusted.isNotEmpty()) known
+                    else
+                        known.ifEmpty {
+                            posts.await()
+                            buildEvents().secondDegree(authors)
+                        }
+                fetchActivity(if (includeGraph) authors else emptyList(), second, urls, trusted)
             }
             posts.await()
         }
@@ -479,20 +527,36 @@ class Relays(
         authors: List<String>,
         second: List<String>,
         urls: List<String>,
+        trusted: List<String>,
     ) {
-        val curators = authors + second
+        val curators = (authors + second) - trusted.toSet()
+        val priority =
+            if (trusted.isEmpty()) emptyList()
+            else listOf(Filter(authors = trusted, kinds = weights.keys.toList(), limit = 60))
+        val preferred =
+            if (trusted.isEmpty()) emptyList() else routes(trusted, buildEvents()).take(1)
         val activity =
             query(
-                if (second.isEmpty()) urls else (urls.take(1) + outbox(second) + urls).distinct(),
-                curators.chunked(80).map {
-                    Filter(
-                        authors = it,
-                        kinds = weights.keys.toList(),
-                        limit = 150 / ((curators.size + 79) / 80),
-                    )
-                },
-                Phase.Activity,
-            )
+                    preferred +
+                        (if (second.isEmpty()) urls
+                        else (urls.take(1) + outbox(second) + urls).distinct()),
+                    priority +
+                        curators.chunked(80).map {
+                            Filter(
+                                authors = it,
+                                kinds = weights.keys.toList(),
+                                limit =
+                                    (if (trusted.isEmpty()) 150 else 100) /
+                                        ((curators.size + 79) / 80),
+                            )
+                        },
+                    Phase.Activity,
+                )
+                .filter {
+                    it.createdAt >= now() - 30 * 86400L &&
+                        !(it.kind == 7 && it.content.negativeReaction())
+                }
+                .sortedByDescending { it.pubKey in trusted }
         // Resolve public references independently of the reader's private scores.
         val ids =
             activity.flatMap { it.values("e") }.filter(pubkeyPattern::matches).distinct().take(80)

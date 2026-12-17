@@ -28,6 +28,7 @@ fun Welcome(
     busy: Boolean,
     react: (Event) -> Unit,
     follow: (String) -> Unit,
+    other: (String, ImportMode) -> Unit = { _, _ -> },
 ) {
     var address by remember { mutableStateOf("") }
     key(step) {
@@ -45,7 +46,9 @@ fun Welcome(
                 ImagePreference()
                 PreviewPreference()
                 Text(
-                    if (s.follows.isEmpty()) "We'll start with voices from the featured packs."
+                    if (s.actions.trusted().isNotEmpty())
+                        "Sources · ${s.actions.trusted().size} chosen curators and ${s.follows.size} private follows."
+                    else if (s.follows.isEmpty()) "We'll start with voices from the featured packs."
                     else "Your reading list will draw from ${s.follows.size} private follows."
                 )
                 Text(
@@ -56,7 +59,10 @@ fun Welcome(
                     Modifier.fillMaxWidth(),
                     enabled =
                         !busy &&
-                            (s.follows.isNotEmpty() || s.packs.isNotEmpty() || s.issue != null),
+                            (s.actions.trusted().isNotEmpty() ||
+                                s.follows.isNotEmpty() ||
+                                s.packs.isNotEmpty() ||
+                                s.issue != null),
                 ) {
                     Text(
                         if (s.issue != null) "Return to current reading list"
@@ -66,10 +72,7 @@ fun Welcome(
                 OutlinedButton(packs, Modifier.fillMaxWidth()) { Text("Browse follow packs") }
                 TextButton({ go("choose") }) { Text("Change sources") }
             } else if (step == "npub") {
-                Heading("Import your follows")
-                Text(
-                    "We'll read your public follow list once. Changes you make here stay on this device."
-                )
+                Heading("Add a public identity")
                 OutlinedTextField(
                     address,
                     { if (!it.contains("nsec", true)) address = it },
@@ -77,13 +80,7 @@ fun Welcome(
                     label = { Text("npub or NIP-05") },
                     singleLine = true,
                 )
-                Button(
-                    { seed(address.trim()) },
-                    Modifier.fillMaxWidth(),
-                    enabled = !busy && address.isNotBlank(),
-                ) {
-                    Text("Import follows")
-                }
+                ImportOptions(address, busy, seed, other)
                 TextButton({ go("choose") }) { Text("Other ways to start") }
             } else {
                 Heading("Who would you like to read?")
@@ -95,13 +92,15 @@ fun Welcome(
                 }
                 Button(amber, Modifier.fillMaxWidth(), enabled = !busy) { Text("Use Amber") }
                 Button({ go("npub") }, Modifier.fillMaxWidth(), enabled = !busy) {
-                    Text("Use my npub or NIP-05")
+                    Text("Add npub or NIP-05")
                 }
                 Text(
                     "Amber shares only your public key. Nothing is signed or posted. Your saves and reactions stay on this device.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
-                if (s.follows.isNotEmpty())
+                if (s.actions.trusted().isNotEmpty())
+                    TextButton({ go("review") }) { Text("Continue with chosen curators") }
+                else if (s.follows.isNotEmpty())
                     TextButton({ go("review") }) {
                         Text("Continue with ${s.follows.size} private follows")
                     }
@@ -122,5 +121,39 @@ fun Welcome(
                 }
             }
         }
+    }
+}
+
+enum class ImportMode {
+    Personal,
+    Trust,
+    Bulk,
+}
+
+data class ImportPreview(
+    val key: String,
+    val label: String,
+    val active: Boolean = false,
+    val list: Event? = null,
+)
+
+@Composable
+fun ImportOptions(
+    address: String,
+    busy: Boolean,
+    seed: (String) -> Unit,
+    other: (String, ImportMode) -> Unit,
+) {
+    val enabled = !busy && address.isNotBlank()
+    Button({ seed(address.trim()) }, enabled = enabled) { Text("This is me · Import follows") }
+    OutlinedButton({ other(address.trim(), ImportMode.Trust) }, enabled = enabled) {
+        Text("Trust their taste")
+    }
+    Text(
+        "Use their public picks without copying their follows.",
+        style = MaterialTheme.typography.bodySmall,
+    )
+    TextButton({ other(address.trim(), ImportMode.Bulk) }, enabled = enabled) {
+        Text("Import their follows · Preview size")
     }
 }

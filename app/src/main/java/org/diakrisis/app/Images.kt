@@ -70,8 +70,19 @@ private fun fetchImage(url: String, large: Boolean): ImageResult =
         ImageResult.Failed("Couldn’t load image")
     }
 
+// Only shared by images in one composed note. Leaving it forgets the decision.
+class ImagePermissions {
+    val allowed = mutableStateMapOf<String, Boolean>()
+    val pending = mutableStateMapOf<Any, String>()
+}
+
 @Composable
-fun RemoteImage(url: String, modifier: Modifier, showStatus: Boolean = false) {
+fun RemoteImage(
+    url: String,
+    modifier: Modifier,
+    showStatus: Boolean = false,
+    permissions: ImagePermissions? = null,
+) {
     key(url) {
         var current by remember { mutableStateOf(url) }
         var redirects by remember { mutableIntStateOf(0) }
@@ -94,13 +105,12 @@ fun RemoteImage(url: String, modifier: Modifier, showStatus: Boolean = false) {
                             null -> Text("Loading image…")
                             is ImageResult.Redirect ->
                                 if (redirects < 3) {
-                                    Text("Image moved. The new host can see your IP address.")
-                                    TextButton({
+                                    val host = status.destination.host
+                                    val gate = permissions ?: remember { ImagePermissions() }
+                                    RedirectConsent(gate, host) {
                                         current = status.destination.toString()
                                         redirects++
                                         large = false
-                                    }) {
-                                        Text("Load from ${status.destination.host}")
                                     }
                                 } else Text("Too many image redirects")
                             ImageResult.Large ->
@@ -124,5 +134,25 @@ fun RemoteImage(url: String, modifier: Modifier, showStatus: Boolean = false) {
                         }
                     }
             }
+    }
+}
+
+@Composable
+internal fun RedirectConsent(gate: ImagePermissions, host: String, load: () -> Unit) {
+    val token = remember { Any() }
+    DisposableEffect(gate, host) {
+        gate.pending[token] = host
+        onDispose { gate.pending.remove(token) }
+    }
+    if (gate.allowed[host] == true) {
+        LaunchedEffect(host) { load() }
+    } else {
+        val group = gate.pending.filterValues { it == host }.keys
+        if (group.firstOrNull() == token) {
+            Text("Redirected images from this note share your IP address with the new host.")
+            TextButton({ gate.allowed[host] = true }) {
+                Text("Load images from $host · this note only")
+            }
+        }
     }
 }

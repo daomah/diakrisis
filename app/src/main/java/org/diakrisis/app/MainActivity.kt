@@ -81,7 +81,55 @@ fun App(c: Context, model: ReadingModel) {
             }
         }
     }
-    fun seed(value: String, amber: Boolean = false) {
+    var pending by remember { mutableStateOf<ImportPreview?>(null) }
+    pending?.let { preview ->
+        val bulk = preview.list
+        AlertDialog(
+            onDismissRequest = { pending = null },
+            title = { Text(if (bulk == null) "Trust their taste?" else "Import their follows?") },
+            text = {
+                Column {
+                    Text(preview.label.ifBlank { NPub.create(preview.key) })
+                    if (bulk == null) {
+                        Text(
+                            if (preview.active) "Found public activity in the past 30 days."
+                            else
+                                "No recent public picks found on these relays. This source may add nothing."
+                        )
+                        Text(
+                            "Give their public picks immediate weight. Their follows stay separate. Remove trust in Library → Curators."
+                        )
+                    } else
+                        Text(
+                            "This list contains ${bulk.members().size} accounts. Up to ${bulk.members().count { it !in state?.follows.orEmpty() }} new follows will be added. This can change your reading mix."
+                        )
+                }
+            },
+            confirmButton = {
+                Button({
+                    pending = null
+                    runTask(true) {
+                        val message =
+                            if (bulk == null) {
+                                put(trust(preview.key, preview.label))
+                                "Curator added. Their picks apply to your next list."
+                            } else applySeed(bulk, preview.label).description()
+                        withContext(Dispatchers.Main) {
+                            status = message
+                            if (state?.issue == null || tab == Screen.Setup) {
+                                setup = "review"
+                                tab = Screen.Reading
+                            }
+                        }
+                    }
+                }) {
+                    Text(if (bulk == null) "Trust curator" else "Import all")
+                }
+            },
+            dismissButton = { TextButton({ pending = null }) { Text("Cancel") } },
+        )
+    }
+    fun seed(value: String, amber: Boolean = false, mode: ImportMode = ImportMode.Personal) {
         if (importing) return
         discoveryJob?.cancel()
         profileJob?.cancel()
@@ -94,6 +142,26 @@ fun App(c: Context, model: ReadingModel) {
                     withContext(Dispatchers.IO) {
                         if (amber) PublicIdentity(publicKey(value)) else c.identity(value)
                     }
+                if (mode != ImportMode.Personal) {
+                    importPhase =
+                        if (mode == ImportMode.Trust) "Checking public picks…"
+                        else "Checking follow list size…"
+                    val label = value.trim().takeIf { "@" in it }.orEmpty()
+                    pending =
+                        withContext(Dispatchers.IO) {
+                            Relays(c, db).use {
+                                if (mode == ImportMode.Trust)
+                                    ImportPreview(identity.key, label, it.curatorPreview(identity))
+                                else
+                                    ImportPreview(
+                                        identity.key,
+                                        label,
+                                        list = it.seedEvent(identity),
+                                    )
+                            }
+                        }
+                    return@launch
+                }
                 importPhase = "Looking up your public follow list on relays…"
                 val summary =
                     withContext(Dispatchers.IO) {
@@ -364,6 +432,8 @@ fun App(c: Context, model: ReadingModel) {
                                     tab = Screen.Setup
                                     setup = "choose"
                                 },
+                                other = { value, mode -> seed(value, mode = mode) },
+                                trusted = shelf.actions.trusted(),
                                 changing = busy > 0 || importing,
                                 manage = { source, operation ->
                                     runTask(true) {
@@ -421,6 +491,7 @@ fun App(c: Context, model: ReadingModel) {
                                 building || importing,
                                 { act(it, 7, "❤") },
                                 { follow(listOf(it), "manual", false) },
+                                other = { value, mode -> seed(value, mode = mode) },
                             )
                         else ->
                             Pages(
@@ -429,6 +500,7 @@ fun App(c: Context, model: ReadingModel) {
                                 { open = it },
                                 ::act,
                                 { action -> runTask { delete(action) } },
+                                feedback = { action -> runTask { put(action) } },
                             )
                     }
                 }

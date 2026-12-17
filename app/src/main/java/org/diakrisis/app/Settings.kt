@@ -31,6 +31,8 @@ fun Settings(
     setup: () -> Unit,
     changing: Boolean = false,
     manage: (Source, SourceOperation) -> Unit = { _, _ -> },
+    other: (String, ImportMode) -> Unit = { _, _ -> },
+    trusted: Set<String> = emptySet(),
 ) {
 
     val p = c.prefs()
@@ -120,11 +122,15 @@ fun Settings(
                 Section.Sources -> {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton({ page = Section.Import }, enabled = !busy) {
-                            Text("Import follows")
+                            Text("Add npub or NIP-05")
                         }
                         TextButton(setup, enabled = !busy) { Text("Revisit reading setup") }
                     }
-                    SourceSummary(c, sources, busy, seed, manage)
+                    if (trusted.isNotEmpty())
+                        Text(
+                            "${trusted.size} trusted curators · Manage in Library → Curators. Follow switches only affect authors."
+                        )
+                    SourceSummary(c, sources, busy, other, manage, trusted)
                 }
                 Section.Import -> {
                     var identity by remember { mutableStateOf("") }
@@ -134,18 +140,16 @@ fun Settings(
                         { if (!it.contains("nsec", true)) identity = it },
                         label = { Text("npub or NIP-05") },
                     )
-                    Button({ seed(identity) }, enabled = !busy && identity.isNotBlank()) {
-                        Text("Import")
-                    }
+                    ImportOptions(identity, busy, seed, other)
                     TextButton(amber, enabled = !busy) { Text("Identify with Amber") }
                 }
                 Section.Taste -> {
                     var reset by remember { mutableLongStateOf(p.getLong("resetAt", 0)) }
                     Text(
                         if (reset == 0L)
-                            "Recommendations use your private reactions, boosts, saves and highlights."
+                            "Recommendations use your private reactions, boosts, saves, highlights and feedback. Manage chosen curators in Library."
                         else
-                            "Only actions after the reset influence future recommendations. Your Library and reading history are intact."
+                            "Only actions after the reset influence taste. Chosen curators stay active. Your Library and reading history are intact."
                     )
                     TextButton(
                         enabled = !busy,
@@ -199,7 +203,7 @@ private enum class Section(val label: String) {
     Home("Settings"),
     Schedule("Reading schedule"),
     Sources("Follow sources"),
-    Import("Import follows"),
+    Import("Add npub or NIP-05"),
     Taste("Recommendations"),
     Media("Privacy and media"),
     Storage("Storage and relays"),
@@ -341,8 +345,9 @@ private fun SourceSummary(
     c: Context,
     sources: Sources,
     busy: Boolean,
-    seed: (String) -> Unit,
+    other: (String, ImportMode) -> Unit,
     manage: (Source, SourceOperation) -> Unit,
+    trusted: Set<String>,
 ) {
     val p = c.prefs()
     var disabled by remember {
@@ -365,7 +370,7 @@ private fun SourceSummary(
     Text("Sources can overlap. A shared follow stays active while any of its sources is enabled.")
     if (disabled.isNotEmpty())
         TextButton(enabled = !busy, onClick = { select(emptySet()) }) { Text("Enable all sources") }
-    if (active == 0)
+    if (active == 0 && trusted.isEmpty())
         Text(
             "Enable a source before building another list.",
             color = MaterialTheme.colorScheme.error,
@@ -392,6 +397,10 @@ private fun SourceSummary(
                 TextButton({ showKey = !showKey }) {
                     Text(if (showKey) "Hide public key" else "Show public key")
                 }
+                if (publicKey(npub) !in trusted)
+                    TextButton({ other(npub, ImportMode.Trust) }, enabled = !busy) {
+                        Text("Trust their taste")
+                    }
                 if (showKey)
                     androidx.compose.foundation.text.selection.SelectionContainer {
                         Text(npub, style = MaterialTheme.typography.bodySmall)
@@ -401,8 +410,11 @@ private fun SourceSummary(
                 Text(
                     "A cached match is unconfirmed. Importing this public key records the source and adds any missing follows."
                 )
-                TextButton(enabled = !busy, onClick = { seed(requireNotNull(source.owner)) }) {
-                    Text("Import this list")
+                TextButton(
+                    enabled = !busy,
+                    onClick = { other(requireNotNull(source.owner), ImportMode.Bulk) },
+                ) {
+                    Text("Preview this list")
                 }
             } else
                 FlowRow {

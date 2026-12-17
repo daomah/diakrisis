@@ -250,7 +250,7 @@ abstract class Store {
     abstract fun recentAuthors(kind: Int, authors: List<String>, since: Long): List<String>
 
     @Query(
-        "SELECT pubkey,kind,tags FROM Cached WHERE kind IN (:kinds) AND pubkey IN (:authors) AND createdAt>=:since ORDER BY createdAt DESC,id LIMIT 1500"
+        "SELECT pubkey,kind,tags,CASE WHEN kind=7 THEN json END AS reactionJson FROM Cached WHERE kind IN (:kinds) AND pubkey IN (:authors) AND createdAt>=:since ORDER BY createdAt DESC,id LIMIT 1500"
     )
     abstract fun activity(kinds: List<Int>, authors: List<String>, since: Long): List<ActivityTags>
 
@@ -374,7 +374,7 @@ abstract class Store {
             Presented::class,
             BookmarkSet::class,
         ],
-    version = 5,
+    version = 6,
 )
 abstract class Library : RoomDatabase() {
     abstract fun store(): Store
@@ -391,7 +391,7 @@ abstract class Library : RoomDatabase() {
                                 Library::class.java,
                                 "diakrisis",
                             )
-                            .addMigrations(upgrade1, upgrade2, upgrade3, upgrade4)
+                            .addMigrations(upgrade1, upgrade2, upgrade3, upgrade4, upgrade5)
                             .build()
                             .also { db = it }
                 }

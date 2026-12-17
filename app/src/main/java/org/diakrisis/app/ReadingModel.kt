@@ -52,7 +52,9 @@ fun Store.snapshot(c: Context): Shelf {
         )
     val posts = base + related
     val people =
-        posts.map { it.pubKey } +
+        slots().mapNotNull { it.card.curator } +
+            actions().trusted().toList() +
+            posts.map { it.pubKey } +
             posts.filter { it.kind in packKinds }.flatMap { it.members() } +
             (refs + related.flatMap { references(it.content) }).filter { it.profile }.map { it.hex }
     val events = posts + authored(listOf(0), people)

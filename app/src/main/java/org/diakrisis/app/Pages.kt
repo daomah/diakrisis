@@ -23,6 +23,7 @@ fun Pages(
     open: (Event) -> Unit,
     act: (Event, Int, String, String) -> Unit,
     remove: (LocalAction) -> Unit,
+    feedback: (LocalAction) -> Unit = {},
 ) {
     val issue = requireNotNull(s.issue)
     val autoImages = androidx.compose.ui.platform.LocalContext.current.autoImages()
@@ -133,6 +134,7 @@ fun Pages(
                                         autoImages &&
                                             page == pager.settledPage &&
                                             !event.sensitive(),
+                                        declaredImages(event.tags),
                                     )
                                 }
                                 if (event.kind == 1)
@@ -140,10 +142,15 @@ fun Pages(
                                         event.content,
                                         page == pager.settledPage,
                                         event.sensitive(),
+                                        declaredImages(event.tags),
                                     )
                                 NoteActions(event, actions, remove, act)
                             }
-                            TextButton({ why = !why }) { Text("Why this is here") }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                TextButton({ why = !why }) { Text("Why this is here") }
+                                Spacer(Modifier.weight(1f))
+                                FeedbackButton(event, card, s, feedback, remove)
+                            }
                             if (why) {
                                 ProfileName(s, event.pubKey)
                                 if (card.rolled)
@@ -238,4 +245,72 @@ fun NoteActions(
         "Private in Library. Would boost keeps a shortlist without reposting.",
         style = MaterialTheme.typography.bodySmall,
     )
+}
+
+fun feedbackLabel(a: LocalAction, s: Shelf): String =
+    when (a.source) {
+        Reason.Author.name -> "Less from " + s.name(a.content)
+        Reason.Curator.name -> "Less recommended by " + s.name(a.content)
+        Reason.Topic.name -> "Less about " + a.content
+        Reason.Seen.name -> "Already seen"
+        else -> "Fewer similar posts"
+    }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun FeedbackButton(
+    event: Event,
+    card: Card,
+    s: Shelf,
+    save: (LocalAction) -> Unit,
+    remove: (LocalAction) -> Unit,
+) {
+    val existing = s.actions.find { it.kind == LESS && it.target == event.id }
+    var show by remember(event.id) { mutableStateOf(false) }
+    if (existing != null) {
+        TextButton({ remove(existing) }) { Text("Undo feedback") }
+        return
+    }
+    TextButton({ show = true }) { Text("👎 Fewer") }
+    if (show)
+        ModalBottomSheet(onDismissRequest = { show = false }) {
+            Column(Modifier.padding(horizontal = 20.dp).verticalScroll(rememberScrollState())) {
+                Heading("What should appear less often?")
+                Text("Private to this device. Applies to future lists. Undo in Library → Feedback.")
+                fun choose(reason: Reason, value: String = "") {
+                    save(less(event.id, reason, value))
+                    show = false
+                }
+                if (!event.sensitive()) {
+                    val terms =
+                        remember(event.id) {
+                            (event.values("t").take(12).map { it.lowercase().take(32) } +
+                                    topics(event.content))
+                                .filter { it.isNotBlank() }
+                                .distinct()
+                                .take(6)
+                        }
+                    if (terms.size >= 2 || templateShape(event.content) != null)
+                        TextButton({ choose(Reason.Format) }) { Text("Posts like this") }
+                    if (terms.isNotEmpty()) {
+                        Text("This topic")
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            terms.forEach { term ->
+                                AssistChip({ choose(Reason.Topic, term) }, { Text(term) })
+                            }
+                        }
+                    }
+                }
+                TextButton({ choose(Reason.Author, event.pubKey) }) {
+                    Text("This author · " + s.name(event.pubKey))
+                }
+                card.curator?.let { key ->
+                    TextButton({ choose(Reason.Curator, key) }) {
+                        Text("This curator · " + s.name(key))
+                    }
+                }
+                TextButton({ choose(Reason.Seen) }) { Text("I’ve seen this already") }
+                TextButton({ show = false }) { Text("Cancel") }
+            }
+        }
 }

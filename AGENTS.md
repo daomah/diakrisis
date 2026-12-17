@@ -30,6 +30,8 @@ Use `daomah <git@daomah.space>` for both author and committer. Verify both ident
 
 ## Onboarding and discovery
 
+Offer personal import, explicit trust in a public curator, and bulk import with a size preview. Keep existing imports until explicitly changed. Trust grants immediate influence from public picks without copying follows. Store trust and reversible negative feedback as local preferences excluded from publication. Apply negative signals only to the chosen scope. Reduce repetitive short templates across a list. Never infer negative feedback from paging.
+
 On first launch, offer account-free pack discovery, Amber, and read-only npub or NIP-05 together. Keep sample reactions optional. Allow a first edition without an account. Offer read-only npub or cached NIP-05 lookup, or Amber identification via NIP-55 intents. Use kind 3 follows and kind 10002 relays as read-only seeds. Keep local follows visibly private and separate from the imported list.
 
 Give packs a top-level tab. Bundle a small maintainer-curated file of naddr references in the repo, never copies of content. Resolve live and support live discovery. Browse NIP-51 starter packs (39089) and follow sets (30000). Search titles and descriptions. Show title, description, creator, members and short bios. Follow all or individual members locally. Packs alone must support an edition with zero prior follows.

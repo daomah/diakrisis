@@ -268,7 +268,7 @@ class TestStorage {
             sql.version = 1
         }
         Room.databaseBuilder(app, Library::class.java, name)
-            .addMigrations(upgrade1, upgrade2, upgrade3, upgrade4)
+            .addMigrations(upgrade1, upgrade2, upgrade3, upgrade4, upgrade5)
             .allowMainThreadQueries()
             .build()
             .let {
@@ -473,5 +473,50 @@ class TestStorage {
         store.save(LocalAction(7, "[]", "+", posts.first().id, createdAt = 50))
         assertEquals(5, store.forRanking(active, 0).size)
         assertEquals(3, store.forRanking(active, 0, 50).size)
+    }
+
+    @Test
+    fun chosenCuratorWorksWithoutAnyFollowsAndCanBeRemoved() {
+        val s = db.store()
+        val post = Event(child, parent, now() - 5, 1, emptyArray(), "A public note", "")
+        s.cache(
+            listOf(Cached("activity", "opaque", "", now(), 6, key, now(), """[["e","$child"]]"""))
+        )
+        val choice = trust(key, "Ana")
+        s.save(choice)
+        s.save(choice)
+        assertTrue(s.follows().isEmpty())
+        assertTrue(s.origins().isEmpty())
+        fun build() = recommend(s, listOf(post), emptyList(), 1, testList = true)
+        val card = build().single()
+        assertEquals(key, card.curator)
+        assertTrue(card.why.contains("Ana, a curator you chose, reposted"))
+        s.replace(Issue(1, 2, 1, testList = true), listOf(card))
+        assertEquals(key, s.slots().single().card.curator)
+        val negative = less(child, Reason.Seen, "")
+        s.put(negative)
+        assertTrue(build().isEmpty())
+        s.delete(negative)
+        assertEquals(card.id, build().single().id)
+        s.delete(choice)
+        assertTrue(build().isEmpty())
+    }
+
+    @Test
+    fun dislikesAreNotRecommendationsAndReactionUsesLastReference() {
+        val s = db.store()
+        fun row(content: String, id: String) =
+            Cached(
+                id,
+                org.json.JSONObject().put("content", content).toString(),
+                "",
+                1,
+                7,
+                key,
+                1,
+                """[["e","thread"],["e","$id"]]""",
+            )
+        s.cache(listOf(row("-", "minus"), row("👎🏻", "down"), row("+", "yes")))
+        assertEquals(mapOf("yes" to 1), s.curatorSignals(listOf(key), emptyMap(), 0)[key])
     }
 }

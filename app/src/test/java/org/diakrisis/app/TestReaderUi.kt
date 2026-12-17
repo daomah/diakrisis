@@ -67,9 +67,9 @@ class TestReaderUi {
         }
         ui.onNodeWithText("Explore packs without an account").assertIsDisplayed().performClick()
         ui.onNodeWithText("Use Amber").assertIsDisplayed().performClick()
-        ui.onNodeWithText("Use my npub or NIP-05").assertIsDisplayed().performClick()
+        ui.onNodeWithText("Add npub or NIP-05").assertIsDisplayed().performClick()
         ui.onNode(hasSetTextAction()).performTextInput(NPub.create(key))
-        ui.onNodeWithText("Import follows").performClick()
+        ui.onNodeWithText("This is me · Import follows").performClick()
         ui.runOnIdle {
             assertTrue(amber && packs)
             assertEquals(NPub.create(key), imported)
@@ -437,10 +437,10 @@ class TestReaderUi {
         ui.onNodeWithText("Review build report").assertIsDisplayed()
         ui.onNodeWithText("‹ Settings").performClick()
         ui.onNodeWithText("Follow sources").performScrollTo().performClick()
-        ui.onNodeWithText("Import follows").performClick()
+        ui.onNodeWithText("Add npub or NIP-05").performClick()
         ui.onNodeWithText("npub or NIP-05").assertExists()
         ui.onNodeWithText("‹ Follow sources").performClick()
-        ui.onNodeWithText("Import follows").assertExists()
+        ui.onNodeWithText("Add npub or NIP-05").assertExists()
     }
 
     @Test
@@ -492,5 +492,58 @@ class TestReaderUi {
                 links.map { (it.item as androidx.compose.ui.text.LinkAnnotation.Clickable).tag },
             )
         }
+    }
+
+    @Test
+    fun feedbackNeedsAReasonAndCanBeUndone() {
+        ui.setContent {
+            var actions by remember { mutableStateOf(emptyList<LocalAction>()) }
+            FeedbackButton(
+                event,
+                Card(id, ""),
+                shelf.copy(actions = actions),
+                { actions = listOf(it) },
+                { actions = emptyList() },
+            )
+        }
+        ui.onNodeWithText("👎 Fewer").performClick()
+        ui.onNodeWithText("This curator", substring = true).assertDoesNotExist()
+        ui.onNodeWithText("Cancel").performScrollTo().performClick()
+        ui.onNodeWithText("👎 Fewer").performClick()
+        ui.onNodeWithText("This author · Max").performScrollTo().performClick()
+        ui.onNodeWithText("Undo feedback").performClick()
+        ui.onNodeWithText("👎 Fewer").assertExists()
+    }
+
+    @Test
+    fun previewAndTrustNeverInvokePersonalImport() {
+        val choices = mutableListOf<ImportMode>()
+        ui.setContent {
+            Column {
+                ImportOptions("ana@example.org", false, { fail() }, { _, mode -> choices += mode })
+            }
+        }
+        ui.onNodeWithText("Trust their taste").performClick()
+        ui.onNodeWithText("Import their follows · Preview size").performClick()
+        assertEquals(listOf(ImportMode.Trust, ImportMode.Bulk), choices)
+    }
+
+    @Test
+    fun redirectsShareConsentOnlyWithinOneNoteAndHost() {
+        var loads = 0
+        val gate = ImagePermissions()
+        val other = ImagePermissions()
+        ui.setContent {
+            Column {
+                repeat(2) { RedirectConsent(gate, "cdn.example.org") { loads++ } }
+                RedirectConsent(gate, "elsewhere.example.org") { fail() }
+            }
+        }
+        ui.onNodeWithText("Load images from cdn.example.org · this note only").performClick()
+        ui.runOnIdle {
+            assertEquals(2, loads)
+            assertTrue(other.allowed.isEmpty())
+        }
+        ui.onNodeWithText("Load images from elsewhere.example.org · this note only").assertExists()
     }
 }

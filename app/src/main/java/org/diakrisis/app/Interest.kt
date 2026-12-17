@@ -154,13 +154,7 @@ fun varied(items: List<Scored>, count: Int, prior: List<Candidate>): List<Scored
             if (previous.text.isBlank()) continue
             for (other in pool) {
                 val candidate = other.candidate
-                val near =
-                    previous.terms.size >= 6 &&
-                        candidate.terms.size >= 6 &&
-                        previous.terms.count { it in candidate.terms } >=
-                            .8 * max(previous.terms.size, candidate.terms.size)
-                if (near || previous.text.trim().equals(candidate.text.trim(), true))
-                    repeats += candidate.id
+                if (previous.similar(candidate)) repeats += candidate.id
             }
         }
         val next = pool.maxBy { it.score * if (it.candidate.id in repeats) .25 else 1.0 }

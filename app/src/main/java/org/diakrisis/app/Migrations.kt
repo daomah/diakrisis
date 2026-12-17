@@ -173,3 +173,10 @@ val upgrade4 =
             db.execSQL("CREATE INDEX index_Cached_fetched ON Cached(fetched)")
         }
     }
+
+val upgrade5 =
+    object : Migration(5, 6) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE Slot ADD COLUMN curator TEXT")
+        }
+    }
