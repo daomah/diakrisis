@@ -1,5 +1,10 @@
 # Android test builds
 
+## Alpha 15
+
+- Tap an author or inline note mention to open a public profile in another Nostr app or copy its npub.
+- Show why an image failed and offer recovery options. Ask before following redirects or loading larger images. Recognize AVIF, HEIC and HEIF links when the device supports decoding them.
+
 ## Alpha 14
 
 - Organize Settings into six sections with summaries. Save schedule changes independently of storage and relay settings.

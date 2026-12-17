@@ -10,6 +10,8 @@ New reading lists skip replies. If you saved a reply or have one in an older rea
 
 Start with a follow pack and no account. A public identity can optionally seed your follows via npub, NIP-05 or Amber. Even “Would boost” is a private shortlist. The app never asks for a secret key, signs events or publishes your actions.
 
+Tap an underlined author or mention in a note to see their public key. Choose “Open in Nostr app” to send that npub to a compatible app in the same Android profile, or copy it. Opening a profile leaves your local follows unchanged.
+
 Reading holds your current reading list. Library keeps your private actions. Later is a reading queue, and Lists holds the collections you name. Select text in an article to highlight it.
 
 Each build requests fresh posts for up to 720 follows, rotating through larger lists. Relay availability and time limits affect what arrives. The reader ranks available posts locally. Diakrisis uses your private actions to find authors and topics you care about and curators who share your interests. It favors articles and original commentary and gives similar posts less space. One author can appear several times. Tap “Why this is here” for details.
@@ -37,6 +39,8 @@ Review the report before copying it. The app never uploads it. Copy report uses 
 Local actions live in the app's Room database. They are excluded from Android backup. Clearing app data removes them. Page position is used only to resume reading and decide which cards can carry over. Recommendations use explicit actions on this device.
 
 Reading from the network still reveals information. Relays can observe your IP and the public keys and event IDs requested. A NIP-05 lookup contacts the named domain. Remote note images, article images and avatars are off by default. You can enable automatic images for the current reading card in setup or Settings → Privacy and media. Posts with content warnings or NSFW labels require a tap to reveal and a separate tap for images. Unmarked posts may still contain explicit material. Loading them reveals your request to their hosts. External links open outside the reader.
+
+The reader asks before following an image redirect and shows the destination host. Images over 4 MB require another tap and have a 12 MB limit. If an image fails to load, opening it externally hands its URL to another app, which handles its own privacy and download limits.
 
 Tap “Load preview” on a note to request a title and description from the linked HTTPS site. The site can see your IP address and the URL requested. Automatic previews are a separate option in setup and Settings → Privacy and media, off by default. They cover up to two links on the current card. Sensitive posts always require a tap for previews. Previews skip redirects and external images.
 

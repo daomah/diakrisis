@@ -1,8 +1,9 @@
 # Diakrisis project agenda
 
-## Open product question
+## Open product questions
 
-- [ ] Decide whether adding another public identity should import its follows, use its public curation as a taste signal, or offer a choice. Test the personal baseline first.
+- [ ] Decide whether adding another public identity should import its follows, use its public curation as a taste signal, or offer a choice. Consider separate personal imports, chosen curators with immediate influence, and explicit bulk imports. Preserve existing sources until the reader chooses otherwise.
+- [ ] Evaluate reducing repeated game scorecards within a list using examples. Paging past a result must never influence taste.
 
 ## Reading list performance
 
