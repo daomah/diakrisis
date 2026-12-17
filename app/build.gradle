@@ -37,6 +37,7 @@ dependencies {
     testImplementation 'androidx.compose.ui:ui-test-junit4:1.12.1'
     testImplementation 'junit:junit:4.13.2'
     testImplementation "org.json:json:20261213"
+    testImplementation 'org.robolectric:robolectric:4.18.1'
 }
 
 android.testOptions.unitTests.includeAndroidResources = true

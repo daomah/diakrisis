@@ -36,6 +36,13 @@ class TestStorage {
             controller.setup()
             Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
             assertTrue(controller.get().window.decorView.isShown)
+            val model =
+                androidx.lifecycle.ViewModelProvider(controller.get())[ReadingModel::class.java]
+            model.article.value = Event(child, key, 2, 30023, emptyArray(), "Article", "")
+            controller.recreate()
+            val restored =
+                androidx.lifecycle.ViewModelProvider(controller.get())[ReadingModel::class.java]
+            assertEquals(child, restored.article.value?.id)
         }
     }
 

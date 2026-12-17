@@ -1,0 +1,132 @@
+package org.diakrisis.app
+
+import android.content.*
+import androidx.activity.compose.*
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.pager.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.*
+import androidx.compose.ui.text.font.*
+import androidx.compose.ui.unit.*
+import androidx.core.content.edit
+import com.vitorpamplona.quartz.nip01Core.core.Event
+import com.vitorpamplona.quartz.nip19Bech32.entities.*
+import java.time.*
+import kotlinx.coroutines.*
+
+@Composable
+fun Discernment(
+    s: Shelf,
+    open: (Event) -> Unit,
+    delete: (LocalAction) -> Unit,
+    save: (LocalAction) -> Unit,
+    change: (List<String>, String, Boolean) -> Unit,
+    rename: (String, String) -> Unit = { _, _ -> },
+) {
+    val categories =
+        listOf("Later", "Lists", "Highlights", "Would boost", "Reactions", "Follows", "Completed")
+    var category by remember { mutableStateOf("Later") }
+    val filtered =
+        s.actions.filter {
+            when (category) {
+                "Later" -> it.kind == 30003 && it.listName() == "Later" && !it.completed
+                "Completed" -> it.kind == 30003 && it.completed && it.listName() == "Later"
+                "Lists" -> it.kind == 30003 && it.listName() != "Later"
+                "Highlights" -> it.kind == 9802
+                "Would boost" -> it.kind == 6 || it.kind == 16
+                "Reactions" -> it.kind == 7
+                else -> it.kind == 30000
+            }
+        }
+    Heading("Library")
+    Row(Modifier.horizontalScroll(rememberScrollState())) {
+        categories.forEach { name ->
+            FilterChip(category == name, { category = name }, { Text(name) })
+        }
+    }
+    val count = if (category == "Follows") s.follows.size else filtered.size
+    Text(if (count == 1) "1 private entry" else "$count private entries")
+    LazyColumn {
+        if (category == "Follows") {
+            items(s.follows.toList()) { key ->
+                TextButton({ change(listOf(key), "manual", true) }) {
+                    Text("Unfollow ${s.name(key)}")
+                }
+            }
+        }
+        if (filtered.isEmpty() && count == 0)
+            item {
+                Text(
+                    when (category) {
+                        "Later" -> "Your reading queue is empty."
+                        "Lists" -> "Save to a named list to see it here. Later has its own tab."
+                        else -> "No entries yet."
+                    }
+                )
+            }
+        items(filtered, key = { it.localId }) { a ->
+            val note = s.events[a.target]
+            var edit by remember { mutableStateOf(false) }
+            var text by
+                remember(a) { mutableStateOf(if (a.kind == 30003) a.listName() else a.content) }
+            HorizontalDivider()
+            if (a.kind == 30000) Text(a.source + " · " + a.target.take(16))
+            if (category == "Lists") Text(a.listName(), fontWeight = FontWeight.Bold)
+            ContentGate(note) {
+                if (a.kind == 9802 || a.kind == 7)
+                    Text(a.content, style = MaterialTheme.typography.titleMedium)
+                if (note != null) {
+                    Text(s.name(note.pubKey), fontWeight = FontWeight.Bold)
+                    Conversation(note, s)
+                    if (note.kind == 1) NoteBody(note.content, s)
+                    else Text(s.readable(note.title.ifBlank { note.content }), maxLines = 6)
+                }
+                Row {
+                    if (note?.kind == 30023) TextButton({ open(note) }) { Text("Read") }
+                    if (a.kind in listOf(30003, 9802, 7))
+                        TextButton({ edit = !edit }) { Text("Edit") }
+                    if (a.kind == 30000)
+                        TextButton({
+                            change(a.target.split(","), "manual", a.source.startsWith("add:"))
+                        }) {
+                            Text("Reverse")
+                        }
+                }
+                if (edit) {
+                    OutlinedTextField(text, { text = it })
+                    if (category == "Lists")
+                        TextButton(
+                            {
+                                rename(a.listId(), text.trim())
+                                edit = false
+                            },
+                            enabled = text.isNotBlank() && text.trim() != "Later",
+                        ) {
+                            Text("Rename entire list")
+                        }
+                    Button(
+                        {
+                            if (a.kind == 30003) {
+                                save(a.named(text.trim()).copy(completed = false))
+                            } else save(a.copy(content = text, quoteStart = null, quoteEnd = null))
+                            edit = false
+                        },
+                        enabled = text.isNotBlank(),
+                    ) {
+                        Text("Apply")
+                    }
+                }
+            }
+            Row {
+                if (category == "Later" || category == "Completed")
+                    TextButton({ save(a.copy(completed = !a.completed)) }) {
+                        Text(if (a.completed) "Restore" else "Done")
+                    }
+                TextButton({ delete(a) }) { Text("Delete") }
+            }
+        }
+    }
+}
