@@ -26,7 +26,7 @@ fun Pages(
 ) {
     val issue = requireNotNull(s.issue)
     val autoImages = androidx.compose.ui.platform.LocalContext.current.autoImages()
-    key(issue.scheduled) {
+    key(issue.scheduled, issue.built) {
         val pager =
             rememberPagerState(initialPage = issue.position.coerceAtMost(s.cards.size)) {
                 s.cards.size + 1

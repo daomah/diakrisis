@@ -283,14 +283,14 @@ abstract class Store {
 
     @Insert abstract fun setSlots(slots: List<Slot>)
 
-    @Query("UPDATE Issue SET position=:page WHERE scheduled=:scheduled")
-    abstract fun move(scheduled: Long, page: Int): Int
+    @Query("UPDATE Issue SET position=:page WHERE built=:built")
+    abstract fun move(built: Long, page: Int): Int
 
     @Query("UPDATE Slot SET seen=1 WHERE position=:page") abstract fun mark(page: Int)
 
     @Transaction
-    open fun reach(scheduled: Long, page: Int) {
-        if (move(scheduled, page) > 0) mark(page)
+    open fun reach(built: Long, page: Int) {
+        if (move(built, page) > 0) mark(page)
     }
 
     @Transaction

@@ -1,5 +1,10 @@
 # Android test builds
 
+## Alpha 10
+
+- Add “Build fresh test list” in Settings for repeatable testing in alpha debug builds. Each test uses the normal recommendation and timing pipeline without consuming a scheduled slot.
+- Reset the page position for each replacement and ignore delayed page updates from the previous list.
+
 ## Alpha 9
 
 - Track overlapping imported follow lists on device. Inspect sources in Settings and filter by source in Library → Follows. Older imports can show possible matches from cached public lists.

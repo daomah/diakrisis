@@ -25,12 +25,15 @@ fun Settings(
     avatars: Boolean,
     setLight: (Boolean) -> Unit,
     setAvatars: (Boolean) -> Unit,
-    current: Long?,
+    issue: Issue?,
     build: () -> Unit,
+    testBuild: () -> Unit,
+    building: Boolean,
     seed: (String) -> Unit,
     amber: () -> Unit,
     setup: () -> Unit,
 ) {
+    val current = issue?.scheduled
     val p = c.prefs()
     var size by remember { mutableStateOf(p.getInt("size", 25).toString()) }
     var times by remember { mutableStateOf(p.getString("times", "07:00,19:00")!!) }
@@ -47,7 +50,16 @@ fun Settings(
         Text("Each reading list is a fixed set of notes and articles.")
         if (current != null) {
             Text("Building early uses your next scheduled reading list.")
-            Button(build, enabled = current <= now()) { Text("Build next reading list early") }
+            Button(build, enabled = !building && current <= now()) {
+                Text("Build next reading list early")
+            }
+            if (alphaTesting) {
+                OutlinedButton(testBuild, enabled = !building) { Text("Build fresh test list") }
+                Text(
+                    "Alpha only. Replaces this list without carrying over unread cards. Your schedule and Library stay intact.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
         }
         OutlinedTextField(size, { size = it }, label = { Text("Cards per reading list") })
         OutlinedTextField(times, { times = it }, label = { Text("Local times · HH:mm,HH:mm") })
@@ -115,7 +127,7 @@ fun Settings(
                 },
             )
         }
-        if (current != null && current == p.getLong("measuredSlot", -1)) {
+        if (issue != null && issue.built == p.getLong("measuredBuild", -1)) {
             Heading("Last reading list build")
             Text(p.getString("buildDetails", "").orEmpty())
         }

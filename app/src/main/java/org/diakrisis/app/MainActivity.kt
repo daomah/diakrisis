@@ -153,7 +153,7 @@ fun App(c: Context, model: ReadingModel) {
                 "Amber is unavailable. Check that Amber and Diakrisis are in the same Android profile, or enter your npub."
         }
     }
-    fun build() {
+    fun build(testList: Boolean = false) {
         if (building) return
         importMessage = ""
         tab = Screen.Reading
@@ -166,7 +166,7 @@ fun App(c: Context, model: ReadingModel) {
         scope.launch {
             try {
                 val manager = WorkManager.getInstance(c)
-                val requested = withContext(Dispatchers.IO) { c.requestEdition() }
+                val requested = withContext(Dispatchers.IO) { c.requestEdition(testList) }
                 // KEEP may have retained an already running build after a rotation.
                 val rows =
                     manager.getWorkInfosForUniqueWorkFlow("requested").first { it.isNotEmpty() }
@@ -176,8 +176,8 @@ fun App(c: Context, model: ReadingModel) {
                         manager.getWorkInfoByIdFlow(id).first { it?.state?.isFinished == true }
                     if (
                         result?.state == androidx.work.WorkInfo.State.SUCCEEDED &&
-                            model.shelf?.issue?.scheduled !=
-                                withContext(Dispatchers.IO) { db.current()?.scheduled }
+                            model.shelf?.issue?.built !=
+                                withContext(Dispatchers.IO) { db.current()?.built }
                     )
                         refresh()
                     if (result?.state != androidx.work.WorkInfo.State.SUCCEEDED)
@@ -199,7 +199,7 @@ fun App(c: Context, model: ReadingModel) {
         val current = model.shelf
         if (
             current?.issue != null &&
-                c.prefs().getLong("resolvedIssue", -1) != current.issue.scheduled &&
+                c.prefs().getLong("resolvedBuild", -1) != current.issue.built &&
                 current.cards.any { card ->
                     current.events[card.id]?.let {
                         it.pubKey !in current.profiles || references(it.content).isNotEmpty()
@@ -208,7 +208,7 @@ fun App(c: Context, model: ReadingModel) {
         ) {
             runTask(true) {
                 Relays(c, this).use { it.enrich(current.cards) }
-                c.prefs().edit { putLong("resolvedIssue", current.issue.scheduled) }
+                c.prefs().edit { putLong("resolvedBuild", current.issue.built) }
             }
         }
     }
@@ -354,8 +354,10 @@ fun App(c: Context, model: ReadingModel) {
                                 avatars,
                                 { light = it },
                                 { avatars = it },
-                                shelf.issue?.scheduled,
-                                ::build,
+                                shelf.issue,
+                                { build() },
+                                { build(true) },
+                                building,
                                 { seed(it) },
                                 ::amber,
                                 {
@@ -394,7 +396,7 @@ fun App(c: Context, model: ReadingModel) {
                         else ->
                             Pages(
                                 shelf,
-                                { page -> model.reach(shelf.issue.scheduled, page) },
+                                { page -> model.reach(shelf.issue.built, page) },
                                 { open = it },
                                 ::act,
                                 { action -> runTask { delete(action) } },

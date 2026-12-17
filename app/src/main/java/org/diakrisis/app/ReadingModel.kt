@@ -112,12 +112,12 @@ class ReadingModel(private val app: Application) : AndroidViewModel(app) {
         shelf = withContext(Dispatchers.IO) { db.snapshot(app) }
     }
 
-    fun reach(scheduled: Long, page: Int) {
+    fun reach(built: Long, page: Int) {
         viewModelScope.launch {
             lock.withLock {
-                withContext(Dispatchers.IO) { db.reach(scheduled, page) }
+                withContext(Dispatchers.IO) { db.reach(built, page) }
                 val latest = shelf
-                if (latest?.issue?.scheduled == scheduled)
+                if (latest?.issue?.built == built)
                     shelf = latest.copy(issue = latest.issue.copy(position = page))
             }
         }

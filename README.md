@@ -4,6 +4,8 @@ Diakrisis is an Android Nostr reader for people who contribute by choosing what 
 
 Each reading list has a last page. Turn through one card at a time, highlight a passage or save an article for later. At the end, “You're caught up” shows what you kept. By default you get up to 25 cards at 07:00 and 19:00 local time. Android may delay background work to conserve battery or wait for a connection. Building early uses the next slot.
 
+In alpha debug builds, once you have a reading list, Settings → Build fresh test list lets you run another discovery test even after building early. Each successful test replaces the current list, skips unread carryovers and leaves your scheduled slots alone. Test cards count towards the usual repeat protection. If no fresh cards are available, your current list stays in place. Private actions stay in Library.
+
 New reading lists skip replies. If you saved a reply or have one in an older reading list, tap “Show conversation” to read the thread opener and parent when available. Missing context is requested from fallback relays when you tap.
 
 Start with a follow pack and no account. A public identity can optionally seed your follows via npub, NIP-05 or Amber. Even “Would boost” is a private shortlist. The app never asks for a secret key, signs events or publishes your actions.

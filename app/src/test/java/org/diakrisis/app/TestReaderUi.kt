@@ -340,4 +340,29 @@ class TestReaderUi {
         ui.onNodeWithText("Load preview · example.org").assertIsDisplayed()
         ui.onNodeWithText("another.example.org", substring = true).assertDoesNotExist()
     }
+
+    @Test
+    fun testListRemainsAvailableAfterBuildingAhead() {
+        var requests = 0
+        ui.setContent {
+            Settings(
+                org.robolectric.RuntimeEnvironment.getApplication(),
+                Sources(),
+                false,
+                false,
+                {},
+                {},
+                Issue(now() + 3600, now(), 25),
+                { fail() },
+                { requests++ },
+                false,
+                {},
+                {},
+                {},
+            )
+        }
+        ui.onNodeWithText("Build next reading list early").assertIsNotEnabled()
+        ui.onNodeWithText("Build fresh test list").performClick().performClick()
+        ui.runOnIdle { assertEquals(2, requests) }
+    }
 }

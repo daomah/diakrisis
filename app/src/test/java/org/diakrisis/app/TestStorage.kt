@@ -332,4 +332,29 @@ class TestStorage {
         s.insert(listOf(Follow(key, "import:kind3", 50)))
         assertTrue(suggestions().isEmpty())
     }
+
+    @Test
+    fun testBuildSkipsRolloverAndRejectsStalePageEvents() {
+        val store = db.store()
+        val posts =
+            (1..6).map { Event("a".repeat(63) + it, key, now() - it, 1, emptyArray(), "hello", "") }
+        val slot = now() + 3600
+        val clock = java.time.ZonedDateTime.now()
+        assertNull(slotForBuild(Schedule(), clock, slot, 0))
+        assertNull(slotForBuild(Schedule(), clock, slot, slot, true))
+        assertNull(slotForBuild(Schedule(), clock, 0, 0, true))
+        for (build in 1L..3L) {
+            assertEquals(slot, slotForBuild(Schedule(), clock, slot, 0, true))
+            val cards = recommend(store, posts, listOf(key), 2, testList = true)
+            assertEquals(2, cards.size)
+            assertTrue(cards.none { it.rolled || it.id in store.history() })
+            store.replace(Issue(slot, build, 2), cards)
+            store.reach(build - 1, 1)
+            assertEquals(0, store.current()!!.position)
+            assertTrue(store.slots().none { it.card.seen })
+        }
+        assertTrue(recommend(store, posts, listOf(key), 2, testList = true).isEmpty())
+        assertEquals(6, store.history().size)
+        assertNull(slotForBuild(Schedule(), clock, slot, 0))
+    }
 }

@@ -35,6 +35,7 @@ fun recommend(
     authors: List<String>,
     size: Int,
     sources: Sources = Sources(),
+    testList: Boolean = false,
 ): List<Card> {
     val notes = events.filter { it.standalone() }
     val shown = db.history().toHashSet()
@@ -77,7 +78,7 @@ fun recommend(
             .toMap()
     return edition(
         size,
-        db.slots().map { it.card }.filter { it.id in eligible },
+        if (testList) emptyList() else db.slots().map { it.card }.filter { it.id in eligible },
         notes.map {
             Candidate(
                 it.id,
@@ -125,8 +126,18 @@ fun recoverySlot(planned: Long, current: Long, now: Long, next: Long): Long? =
         else -> next
     }
 
-fun slotForBuild(schedule: Schedule, clock: ZonedDateTime, current: Long, timed: Long): Long? =
+internal val alphaTesting
+    get() = BuildConfig.DEBUG && BuildConfig.VERSION_NAME.contains("-alpha.")
+
+fun slotForBuild(
+    schedule: Schedule,
+    clock: ZonedDateTime,
+    current: Long,
+    timed: Long,
+    testList: Boolean = false,
+): Long? =
     when {
+        testList -> current.takeIf { alphaTesting && timed == 0L && it != 0L }
         timed != 0L -> timed.takeIf { it > current }
         current == 0L -> clock.toEpochSecond()
         else -> schedule.early(clock, current)
@@ -155,18 +166,24 @@ private fun Context.batteryReady(): Boolean {
 
 // Before Android 12 expedited workers require a foreground service and notification.
 // WorkManager disallows a battery constraint on expedited work, so check again on entry.
-internal fun manualWork(priority: Boolean): OneTimeWorkRequest =
+internal fun manualWork(priority: Boolean, testList: Boolean = false): OneTimeWorkRequest =
     OneTimeWorkRequestBuilder<BuildEdition>()
         .addTag("manual")
-        .setInputData(workDataOf("requestedAt" to elapsedRealtime(), "priority" to priority))
+        .setInputData(
+            workDataOf(
+                "requestedAt" to elapsedRealtime(),
+                "priority" to priority,
+                "testList" to testList,
+            )
+        )
         .apply {
             if (priority) setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
             else setConstraints(Constraints.Builder().setRequiresBatteryNotLow(true).build())
         }
         .build()
 
-fun Context.requestEdition(): java.util.UUID {
-    val work = manualWork(android.os.Build.VERSION.SDK_INT >= 31 && batteryReady())
+fun Context.requestEdition(testList: Boolean = false): java.util.UUID {
+    val work = manualWork(android.os.Build.VERSION.SDK_INT >= 31 && batteryReady(), testList)
     WorkManager.getInstance(this)
         .enqueueUniqueWork("requested", ExistingWorkPolicy.KEEP, work)
         .result
@@ -194,10 +211,12 @@ class BuildEdition(private val context: Context, params: WorkerParameters) :
                     return@withLock Result.success()
                 val db = Library.open(context)
                 val store = db.store()
-                val current = store.current()?.scheduled ?: 0
+                val previous = store.current()
+                val current = previous?.scheduled ?: 0
+                val testList = inputData.getBoolean("testList", false)
                 if (timed != 0L) context.plan()
                 val slot =
-                    slotForBuild(context.schedule(), ZonedDateTime.now(), current, timed)
+                    slotForBuild(context.schedule(), ZonedDateTime.now(), current, timed, testList)
                         ?: return@withLock if (timed != 0L) Result.success() else Result.failure()
 
                 val seeds = context.starters().map { it.aTag() }
@@ -235,13 +254,16 @@ class BuildEdition(private val context: Context, params: WorkerParameters) :
                     setProgress(workDataOf("stage" to "Preparing your reading list…"))
                     val size = prefs.getInt("size", 25)
                     val fresh = relays.buildEvents()
-                    val cards = recommend(store, fresh, authors, size, sources)
+                    val cards = recommend(store, fresh, authors, size, sources, testList)
+                    // Test lists share a schedule slot. Give every replacement its own pager and
+                    // timing identity.
+                    val built = maxOf(now(), (previous?.built ?: 0L) + 1)
+                    val replaceList = cards.isNotEmpty() || (current != 0L && timed != 0L)
                     db.runInTransaction {
-                        if (cards.isNotEmpty() || (current != 0L && timed != 0L))
-                            store.replace(Issue(slot, now(), size), cards)
+                        if (replaceList) store.replace(Issue(slot, built, size), cards)
                         store.prune(now() - prefs.getInt("days", 30) * 86400L)
                     }
-                    if (store.current()?.scheduled != slot) Result.failure()
+                    if (!replaceList) Result.failure()
                     else {
                         val advance = if (authors.size > 720) 720 else 79
                         prefs.edit {
@@ -251,20 +273,20 @@ class BuildEdition(private val context: Context, params: WorkerParameters) :
                             )
                         }
                         val ready = elapsedRealtime()
-                        if (timed == 0L) context.plan()
+                        if (timed == 0L && !testList) context.plan()
                         setProgress(
                             workDataOf(
-                                "ready" to slot,
+                                "ready" to built,
                                 "stage" to "Loading names and quoted notes…",
                             )
                         )
                         withTimeoutOrNull(12000L) {
                             relays.enrich(store.slots().map { it.card })
-                            prefs.edit { putLong("resolvedIssue", slot) }
+                            prefs.edit { putLong("resolvedBuild", built) }
                         }
                         // Keep only the most recent build durations locally. No reading activity.
                         prefs.edit {
-                            putLong("measuredSlot", slot)
+                            putLong("measuredBuild", built)
                             putString(
                                 "buildDetails",
                                 buildDetails(
