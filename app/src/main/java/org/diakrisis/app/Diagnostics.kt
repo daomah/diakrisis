@@ -35,6 +35,8 @@ enum class Step {
     Cache,
     Fetch,
     Preparation,
+    Curators,
+    Topics,
     Ranking,
     Saving,
     Pruning,
@@ -47,6 +49,15 @@ class BuildReport {
     private var last = start
     private val steps = mutableListOf<String>()
     private val requests = mutableListOf<String>()
+
+    fun queued(requested: Long, dispatched: Long, started: Long) {
+        if (requested in 0..dispatched) steps.add("Start delay · ${dispatched-requested} ms")
+        steps.add("Build lock · ${started-dispatched} ms")
+    }
+
+    fun ready(ms: Long) {
+        steps.add("List ready · $ms ms")
+    }
 
     fun step(step: Step) {
         val now = elapsedRealtime()

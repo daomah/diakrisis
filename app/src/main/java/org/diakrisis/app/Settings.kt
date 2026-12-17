@@ -32,6 +32,8 @@ fun Settings(
     seed: (String) -> Unit,
     amber: () -> Unit,
     setup: () -> Unit,
+    changing: Boolean = false,
+    manage: (Source, SourceOperation) -> Unit = { _, _ -> },
 ) {
     val current = issue?.scheduled
     val p = c.prefs()
@@ -132,7 +134,7 @@ fun Settings(
             Text(p.getString("buildDetails", "").orEmpty())
         }
         ReportButton(c, building)
-        SourceSummary(sources)
+        SourceSummary(c, sources, building || changing, seed, manage)
         Heading("Import follows")
         Text("Read-only seed. Your local changes remain private.")
         OutlinedTextField(
@@ -145,27 +147,129 @@ fun Settings(
     }
 }
 
+enum class SourceOperation {
+    Refresh,
+    Remove,
+}
+
 @Composable
-private fun SourceSummary(sources: Sources) {
+private fun SourceSummary(
+    c: Context,
+    sources: Sources,
+    busy: Boolean,
+    seed: (String) -> Unit,
+    manage: (Source, SourceOperation) -> Unit,
+) {
+    val p = c.prefs()
+    var disabled by remember {
+        mutableStateOf(p.getStringSet("disabledSources", emptySet()).orEmpty().toSet())
+    }
+    var reset by remember { mutableLongStateOf(p.getLong("resetAt", 0)) }
+    var confirm by remember { mutableStateOf<Pair<Source, SourceOperation>?>(null) }
+    val active = remember(sources, disabled) { sources.enabled(disabled).keys.size }
+    val groups = sources.members.keys.filterNot { it.possible }
+    fun select(next: Set<String>) {
+        disabled = next
+        p.edit {
+            putStringSet("disabledSources", next)
+            putInt("testOffset", 0)
+        }
+    }
+    Heading("Recommendations")
+    Text(
+        if (reset == 0L) "Recommendations use your private reactions, boosts, saves and highlights."
+        else
+            "Only actions after the reset influence future recommendations. Your Library and reading history are intact."
+    )
+    TextButton(
+        enabled = !busy,
+        onClick = {
+            reset = if (reset == 0L) now() else 0L
+            p.edit {
+                putLong("resetAt", reset)
+                putInt("testOffset", 0)
+            }
+        },
+    ) {
+        Text(if (reset == 0L) "Reset taste history" else "Use all actions again")
+    }
     if (sources.members.isEmpty()) return
     Heading("Follow sources")
-    Text("A person can belong to several lists. Each counts once in your follows.")
+    Text("$active distinct follows for the next list. Changes leave your current list intact.")
+    Text("Sources can overlap. A shared follow stays active while any of its sources is enabled.")
+    if (disabled.isNotEmpty())
+        TextButton(enabled = !busy, onClick = { select(emptySet()) }) { Text("Enable all sources") }
+    if (active == 0)
+        Text(
+            "Enable a source before building another list.",
+            color = MaterialTheme.colorScheme.error,
+        )
     sources.members.forEach { (source, keys) ->
         HorizontalDivider()
-        Text(source.title, fontWeight = FontWeight.Bold)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(source.title, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            if (!source.possible)
+                Switch(
+                    source.id !in disabled,
+                    { on -> select(if (on) disabled - source.id else disabled + source.id) },
+                    enabled = !busy,
+                )
+        }
         Text("${keys.size} current follows")
         source.owner?.let { npub ->
             androidx.compose.foundation.text.selection.SelectionContainer {
                 Text(npub, style = MaterialTheme.typography.bodySmall)
             }
         }
-        if (source.possible)
+        if (source.possible) {
             Text(
-                "This saved public list overlaps an earlier import. The original source is unknown."
+                "A cached match is unconfirmed. Importing this public key records the source and adds any missing follows."
             )
+            TextButton(enabled = !busy, onClick = { seed(requireNotNull(source.owner)) }) {
+                Text("Import this list")
+            }
+        } else
+            FlowRow {
+                TextButton(
+                    enabled = !busy,
+                    onClick = { select(groups.map { it.id }.toSet() - source.id) },
+                ) {
+                    Text("Use only")
+                }
+                if (source.owner != null)
+                    SourceOperation.entries.forEach { op ->
+                        TextButton(enabled = !busy, onClick = { confirm = source to op }) {
+                            Text(op.name)
+                        }
+                    }
+            }
     }
-    if (sources.members.keys.any { it.title.startsWith("Earlier import") })
-        Text(
-            "Earlier versions didn’t save the account. Import it again to record matching follows. This also adds missing follows."
+    confirm?.let { (source, op) ->
+        AlertDialog(
+            onDismissRequest = { confirm = null },
+            title = { Text("${op.name} this source?") },
+            text = {
+                Text(
+                    source.title +
+                        "\n\n" +
+                        if (op == SourceOperation.Remove)
+                            "Remove this import and its exclusive follows. Shared and individually added follows stay in Library. This does not change any public list."
+                        else
+                            "Replace this import with the latest verified public list. Missing people will be added even if you unfollowed them locally. Exclusive follows no longer on the list will be removed."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !busy,
+                    onClick = {
+                        confirm = null
+                        manage(source, op)
+                    },
+                ) {
+                    Text(op.name)
+                }
+            },
+            dismissButton = { TextButton({ confirm = null }) { Text("Cancel") } },
         )
+    }
 }

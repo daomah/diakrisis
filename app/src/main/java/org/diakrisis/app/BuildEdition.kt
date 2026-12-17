@@ -75,6 +75,7 @@ fun recommend(
     testList: Boolean = false,
     offset: Int = 0,
     resetAt: Long = 0,
+    report: BuildReport? = null,
 ): List<Card> {
     val notes = events.filter { it.standalone() }
     val shown = db.history().toHashSet()
@@ -105,20 +106,23 @@ fun recommend(
                 if (name.isEmpty()) null else profile.pubKey to name
             }
             .toMap()
+    report?.step(Step.Curators)
     return edition(
         size,
         if (testList || db.current()?.testList == true) emptyList()
         else db.slots().map { it.card }.filter { it.id in eligible },
-        notes.map {
-            Candidate(
-                it.id,
-                it.pubKey,
-                it.createdAt,
-                it.kind == 30023,
-                if (it.sensitive()) "" else it.content.take(8000),
-                if (it.sensitive()) emptyList() else it.values("t"),
-            )
-        },
+        notes
+            .map {
+                Candidate(
+                    it.id,
+                    it.pubKey,
+                    it.createdAt,
+                    it.kind == 30023,
+                    if (it.sensitive()) "" else it.content.take(8000),
+                    if (it.sensitive()) emptyList() else it.values("t"),
+                )
+            }
+            .also { report?.step(Step.Topics) },
         authors.toSet(),
         mine,
         public,
@@ -250,12 +254,18 @@ class BuildEdition(private val context: Context, params: WorkerParameters) :
                         ?: return@withLock if (timed != 0L) Result.success() else Result.failure()
 
                 val report = BuildReport()
+                report.queued(requested, dispatched, started)
                 try {
                     val seeds = context.starters().map { it.aTag() }
                     val rows = store.follows()
                     val packs = store.packs()
                     val sources =
-                        if (rows.isNotEmpty()) store.sources(context, rows, packs)
+                        if (rows.isNotEmpty())
+                            store
+                                .sources(context, rows, packs)
+                                .enabled(
+                                    prefs.getStringSet("disabledSources", emptySet()).orEmpty()
+                                )
                         else {
                             val starters = packs.sortedByDescending { it.address in seeds }.take(3)
                             Sources(
@@ -272,10 +282,10 @@ class BuildEdition(private val context: Context, params: WorkerParameters) :
                                     .mapValues { it.value.flatten().toSet() }
                             )
                         }
+                    val active = sources.keys
                     val authors =
-                        rows
-                            .map { it.pubkey }
-                            .ifEmpty { sources.members.values.flatten().distinct() }
+                        if (rows.isEmpty()) active.toList()
+                        else rows.map { it.pubkey }.filter { it in active }
                     if (authors.isEmpty()) return@withLock Result.failure()
                     val offsetKey = if (testList) "testOffset" else "sourceOffset"
                     val offset = prefs.getInt(offsetKey, 0)
@@ -309,6 +319,7 @@ class BuildEdition(private val context: Context, params: WorkerParameters) :
                                 testList,
                                 offset,
                                 resetAt,
+                                report,
                             )
                         report.step(Step.Ranking)
                         // Give each test list its own pager and timing identity.
@@ -331,6 +342,9 @@ class BuildEdition(private val context: Context, params: WorkerParameters) :
                                 )
                             }
                             val ready = elapsedRealtime()
+                            report.ready(
+                                ready - (if (requested in 0..dispatched) requested else started)
+                            )
                             if (timed == 0L && !testList) context.plan()
                             setProgress(
                                 workDataOf(

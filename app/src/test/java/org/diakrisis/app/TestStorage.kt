@@ -386,4 +386,51 @@ class TestStorage {
             report.render().lines().drop(1).all { it == "Posts · Timeout · 77 ms · 3 events" }
         )
     }
+
+    @Test
+    fun manageOverlappingSourcesAndKeepPrivateData() {
+        val store = db.store()
+        val app = RuntimeEnvironment.getApplication()
+        val extra = "11".repeat(32)
+        val other = "22".repeat(32)
+        fun list(owner: String, vararg keys: String) =
+            Event(child, owner, 1, 3, keys.map { arrayOf("p", it) }.toTypedArray(), "", "")
+        store.insert(listOf(Follow(extra, "manual"), Follow(other, "import:kind3")))
+        store.applySeed(list(key, extra, key, parent), "me@example.org")
+        store.applySeed(list(child, parent, child), "other@example.org")
+        fun sources() = store.sources(app, store.follows(), emptyList())
+        val onlyMine = sources().enabled(setOf(NPub.create(child), "manual", "legacy"))
+        assertEquals(setOf(extra, key, parent), onlyMine.keys)
+        assertEquals(
+            setOf("me@example.org"),
+            onlyMine.forAuthor(parent).map { it.title.substringBefore(" ·") }.toSet(),
+        )
+        store.save(LocalAction(7, "[]", "+", parent))
+        store.refreshSeed(list(key, key, extra))
+        assertEquals(
+            setOf(child),
+            store.origins().filter { it.member == parent }.map { it.owner }.toSet(),
+        )
+        assertEquals(1, store.removeSeed(key))
+        assertEquals(setOf(extra, parent, child, other), store.follows().map { it.pubkey }.toSet())
+        assertEquals(2, store.removeSeed(child))
+        assertEquals(setOf(extra, other), store.follows().map { it.pubkey }.toSet())
+        assertEquals(1, store.actions().size)
+    }
+
+    @Test
+    fun resetExcludesEarlierActionsWithoutDeletingThem() {
+        val store = db.store()
+        store.save(LocalAction(7, "[]", "+", parent, createdAt = 50))
+        val posts =
+            listOf(
+                Event(parent, key, 50, 1, emptyArray(), "one", ""),
+                Event(child, key, 51, 1, emptyArray(), "two", ""),
+            )
+        val before = recommend(store, posts, listOf(key), 2)
+        val after = recommend(store, posts, listOf(key), 2, resetAt = 50)
+        assertTrue(before.first().why.contains("acted on"))
+        assertFalse(after.first().why.contains("acted on"))
+        assertEquals(1, store.actions().size)
+    }
 }

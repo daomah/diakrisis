@@ -59,11 +59,11 @@ fun Store.related(ids: List<String>) = ids.distinct().chunked(800).flatMap { byI
 
 fun Store.forRanking(authors: List<String>, offset: Int, resetAt: Long = 0): List<Event> {
     val batch = authorBatches(authors, offset).flatten()
-    val directory = authored(listOf(10002), batch)
     val graph =
         if (actions().any { it.kind in weights && it.createdAt > resetAt })
             authored(listOf(3), batch)
         else emptyList()
+    val directory = authored(listOf(10002), batch + graph.secondDegree(batch))
     return (directory + graph + kept().decode() + recent(3000).decode()).latest()
 }
 
@@ -331,17 +331,25 @@ class Relays(
             )
     }
 
-    suspend fun importSeed(identity: PublicIdentity, label: String): ImportSummary {
+    suspend fun importSeed(
+        identity: PublicIdentity,
+        label: String,
+        refresh: Boolean = false,
+    ): ImportSummary {
         val key = identity.key
         // A single REQ can resolve both records on a fallback or NIP-05 relay.
         val first = (identity.relays.take(1) + fallback).distinct().take(3)
         val found = query(first, seedFilters(key))
         val cached = store.authored(listOf(3, 10002), listOf(key))
-        if (found.none { it.kind == 3 }) {
+        var received = found.any { it.kind == 3 }
+        if (!received) {
             val remaining =
                 (routes(listOf(key), cached) + identity.relays).distinct() - first.toSet()
             for (batch in remaining.chunked(3)) {
-                if (query(batch, seedFilters(key)).any { it.kind == 3 }) break
+                if (query(batch, seedFilters(key)).any { it.kind == 3 }) {
+                    received = true
+                    break
+                }
             }
         }
         val list =
@@ -353,6 +361,10 @@ class Relays(
                 ?: throw ImportProblem(
                     "Public key found, but no verified follow list was available. Retry or check fallback relays in Settings."
                 )
+        if (refresh) {
+            if (!received) throw ImportProblem("No verified reply. This source is unchanged.")
+            return store.refreshSeed(list)
+        }
         return store.applySeed(list, label)
     }
 

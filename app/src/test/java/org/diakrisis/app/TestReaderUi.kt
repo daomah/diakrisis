@@ -365,4 +365,49 @@ class TestReaderUi {
         ui.onNodeWithText("Build fresh test list").performClick().performClick()
         ui.runOnIdle { assertEquals(2, requests) }
     }
+
+    @Test
+    fun reportNeedsReviewBeforeCopyAndCanBeDeleted() {
+        val app = org.robolectric.RuntimeEnvironment.getApplication()
+        val text = "Posts · Timeout · 25 ms · 0 events"
+        app.prefs().edit().putString("localReport", text).apply()
+        ui.setContent { ReportButton(app, false) }
+        ui.onNodeWithText("Copy report").assertDoesNotExist()
+        ui.onNodeWithText("Review build report").performClick()
+        ui.onNodeWithText(text).assertIsDisplayed()
+        ui.onNodeWithText("Copy report").performClick()
+        ui.runOnIdle {
+            assertEquals(
+                text,
+                app.getSystemService(android.content.ClipboardManager::class.java)!!
+                    .primaryClip!!
+                    .getItemAt(0)
+                    .text
+                    .toString(),
+            )
+        }
+        ui.onNodeWithText("Delete").performClick()
+        ui.onNodeWithText("Review build report").assertDoesNotExist()
+    }
+
+    @Test
+    fun useOnlyDisablesOtherSourcesReversibly() {
+        val app = org.robolectric.RuntimeEnvironment.getApplication()
+        val sources =
+            Sources(
+                mapOf(
+                    Source("Mine", id = "mine") to setOf(key),
+                    Source("Others", id = "others") to setOf(id),
+                )
+            )
+        ui.setContent {
+            Settings(app, sources, false, false, {}, {}, null, {}, {}, false, {}, {}, {})
+        }
+        ui.onAllNodesWithText("Use only")[0].performScrollTo().assertIsDisplayed().performClick()
+        ui.runOnIdle {
+            assertEquals(setOf("others"), app.prefs().getStringSet("disabledSources", null))
+        }
+        ui.onNodeWithText("Enable all sources").performScrollTo().assertIsDisplayed().performClick()
+        ui.runOnIdle { assertTrue(app.prefs().getStringSet("disabledSources", null)!!.isEmpty()) }
+    }
 }

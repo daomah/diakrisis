@@ -182,7 +182,7 @@ fun App(c: Context, model: ReadingModel) {
                         refresh()
                     if (result?.state != androidx.work.WorkInfo.State.SUCCEEDED)
                         status =
-                            "No new cards yet. Check your connection or follow more people, then try again."
+                            "No new cards yet. Check your connection and enabled follow sources in Settings."
                 }
             } catch (e: Exception) {
                 ensureActive()
@@ -363,6 +363,35 @@ fun App(c: Context, model: ReadingModel) {
                                 {
                                     tab = Screen.Setup
                                     setup = "choose"
+                                },
+                                changing = busy > 0 || importing,
+                                manage = { source, operation ->
+                                    runTask(true) {
+                                        val owner = publicKey(requireNotNull(source.owner))
+                                        when (operation) {
+                                            SourceOperation.Remove -> {
+                                                val removed = removeSeed(owner)
+                                                status =
+                                                    "Source removed. $removed exclusive follows removed."
+                                            }
+                                            SourceOperation.Refresh -> {
+                                                try {
+                                                    val result =
+                                                        Relays(c, this).use {
+                                                            it.importSeed(
+                                                                PublicIdentity(owner),
+                                                                "",
+                                                                refresh = true,
+                                                            )
+                                                        }
+                                                    status =
+                                                        "Source refreshed. ${result.found} public follows."
+                                                } catch (e: ImportProblem) {
+                                                    status = e.message.orEmpty()
+                                                }
+                                            }
+                                        }
+                                    }
                                 },
                             )
                         tab == Screen.Library ->

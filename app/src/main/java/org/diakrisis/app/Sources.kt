@@ -20,9 +20,20 @@ import com.vitorpamplona.quartz.nip19Bech32.entities.NPub
 )
 data class Origin(val member: String, val owner: String, val label: String)
 
-data class Source(val title: String, val owner: String? = null, val possible: Boolean = false)
+data class Source(
+    val title: String,
+    val owner: String? = null,
+    val possible: Boolean = false,
+    val id: String = owner ?: title,
+)
 
 data class Sources(val members: Map<Source, Set<String>> = emptyMap()) {
+    fun enabled(disabled: Set<String>) =
+        Sources(members.filterKeys { !it.possible && it.id !in disabled })
+
+    val keys
+        get() = members.values.flatten().toSet()
+
     fun forAuthor(key: String) = members.filterValues { key in it }.keys
 
     fun describe(key: String) = forAuthor(key).joinToString(" · ") { it.title }
@@ -50,16 +61,17 @@ fun Store.sources(c: Context, rows: List<Follow>, packs: List<Event>): Sources {
             source == "import:kind3" ->
                 if (key !in tracked) {
                     legacy.add(key)
-                    add(Source("Earlier import · source unknown"), key)
+                    add(Source("Earlier import · source unknown", id = "legacy"), key)
                 }
             source.startsWith("pack:") ->
                 add(
                     Source(
-                        "Pack · " + (packNames[source]?.ifBlank { null } ?: source.takeLast(12))
+                        "Pack · " + (packNames[source]?.ifBlank { null } ?: source.takeLast(12)),
+                        id = source,
                     ),
                     key,
                 )
-            else -> add(Source("Followed individually"), key)
+            else -> add(Source("Followed individually", id = "manual"), key)
         }
     }
     // A cached lookup is evidence of membership only, never proof of an import.

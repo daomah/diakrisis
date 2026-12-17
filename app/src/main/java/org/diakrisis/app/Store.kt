@@ -262,6 +262,44 @@ abstract class Store {
         return ImportSummary(keys.size, additions.size)
     }
 
+    @Query(
+        "DELETE FROM Follow WHERE source='import:kind3' AND pubkey IN (SELECT member FROM Origin WHERE owner=:owner) AND NOT EXISTS (SELECT 1 FROM Origin WHERE member=Follow.pubkey AND owner!=:owner)"
+    )
+    abstract fun removeExclusive(owner: String): Int
+
+    @Query("DELETE FROM Origin WHERE owner=:owner") abstract fun detach(owner: String)
+
+    @Transaction
+    open fun removeSeed(owner: String): Int {
+        val count = removeExclusive(owner)
+        detach(owner)
+        return count
+    }
+
+    @Transaction
+    open fun refreshSeed(event: Event): ImportSummary {
+        val prior = origins().filter { it.owner == event.pubKey }
+        require(event.kind == 3 && prior.isNotEmpty())
+        val keys = event.members().toSet()
+        val obsolete = prior.map { it.member }.toSet() - keys
+        val labels = prior.map { it.label }.distinct()
+        val added = applySeed(event, labels.first())
+        for (label in labels.drop(1)) rememberOrigins(keys.map { Origin(it, event.pubKey, label) })
+        if (obsolete.isNotEmpty()) {
+            obsolete.chunked(800).forEach { detachMembers(event.pubKey, it) }
+            obsolete.chunked(800).forEach { removeOrphans(it) }
+        }
+        return added
+    }
+
+    @Query("DELETE FROM Origin WHERE owner=:owner AND member IN (:keys)")
+    abstract fun detachMembers(owner: String, keys: List<String>)
+
+    @Query(
+        "DELETE FROM Follow WHERE source='import:kind3' AND pubkey IN (:keys) AND pubkey NOT IN (SELECT member FROM Origin)"
+    )
+    abstract fun removeOrphans(keys: List<String>)
+
     @Query("DELETE FROM Follow WHERE pubkey=:key") abstract fun unfollow(key: String)
 
     @Transaction
