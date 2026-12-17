@@ -351,11 +351,33 @@ fun App(c: Context) {
                             Reader(
                                 article,
                                 shelf,
-                                shelf.actions
-                                    .filter { it.target == article.id && it.kind == 9802 }
-                                    .map { it.content },
-                            ) {
-                                act(article, 9802, it)
+                                shelf.actions.filter { it.target == article.id && it.kind == 9802 },
+                            ) { passage ->
+                                runTask {
+                                    val context =
+                                        article.content.substring(
+                                            (passage.start - 50).coerceAtLeast(0),
+                                            (passage.end + 50).coerceAtMost(article.content.length),
+                                        )
+                                    val original =
+                                        template(
+                                            article,
+                                            9802,
+                                            passage.text,
+                                            shelf.issue?.scheduled ?: 0,
+                                        )
+                                    val tags =
+                                        org.json
+                                            .JSONArray(original.tags)
+                                            .put(org.json.JSONArray(listOf("context", context)))
+                                    save(
+                                        original.copy(
+                                            tags = tags.toString(),
+                                            quoteStart = passage.start,
+                                            quoteEnd = passage.end,
+                                        )
+                                    )
+                                }
                             }
                         group != null -> Members(group, shelf, avatars, ::follow)
                         tab == "Packs" ->
@@ -612,7 +634,7 @@ fun Welcome(
                         .take(3)
                 if (samples.isNotEmpty()) Heading("Sample notes")
                 samples.forEach { note ->
-                    Text(s.readable(note.content), maxLines = 5)
+                    Text(linkedText(s.readable(note.content)), maxLines = 5)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (s.actions.none { it.target == note.id })
                             Act("React privately") { react(note) }

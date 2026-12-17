@@ -77,7 +77,7 @@ fun Conversation(note: Event, s: Shelf) {
                                 else "In reply to ") + s.name(related.pubKey),
                                 color = MaterialTheme.colorScheme.primary,
                             )
-                            ContentGate(related) { Text(s.readable(related.content)) }
+                            ContentGate(related) { Text(linkedText(s.readable(related.content))) }
                         }
                     }
                 }

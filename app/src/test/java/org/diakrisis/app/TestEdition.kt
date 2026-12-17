@@ -225,4 +225,33 @@ class TestEdition {
         assertEquals(next, recoverySlot(now + 1, now - 1, now, next))
         assertNull(recoverySlot(0, 0, now, next))
     }
+
+    @Test
+    fun sourceOffsetsAndLinks() {
+        val raw = "> first **repeat**\n\n- second repeat [site](https://example.org)"
+        val a = markdown(raw, emptyList(), 18)
+        val second = a.body.text.lastIndexOf("repeat")
+        val quote = a.positions.select(second, second + 6)!!
+        assertEquals(raw.lastIndexOf("repeat"), quote.start)
+        val anchored =
+            LocalAction(
+                9802,
+                "[]",
+                quote.text,
+                "id",
+                quoteStart = quote.start,
+                quoteEnd = quote.end,
+            )
+        val restored = markdown(raw, emptyList(), 22, listOf(anchored))
+        assertEquals(
+            second,
+            restored.body.spanStyles.single { it.item.background == Ink.halo }.start,
+        )
+        assertEquals(
+            "https://example.org",
+            a.body.getStringAnnotations("url", 0, a.body.length).single().item,
+        )
+        assertFalse(webLink("javascript:alert(1)"))
+        assertEquals("https://example.org/a", webUrls("Go https://example.org/a.").single().second)
+    }
 }

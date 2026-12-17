@@ -12,7 +12,7 @@ import com.vitorpamplona.quartz.nip19Bech32.bech32.Bech32
 import com.vitorpamplona.quartz.nip19Bech32.entities.*
 
 // Only public NIP-19 forms. Never interpret relay hints as permission to connect.
-private val token =
+internal val token =
     Regex(
         """(?<![\w/])(?:https://(?:njump\.me|nostr\.band|primal\.net/p)/)?@?(?:nostr:)?((npub|nprofile|note|nevent)1[023456789acdefghjklmnpqrstuvwxyz]{6,})(?!\w)""",
         RegexOption.IGNORE_CASE,
@@ -83,7 +83,7 @@ fun NoteBody(source: String, s: Shelf, autoImages: Boolean = false) {
                 )
                 ContentGate(quote) {
                     Text(
-                        s.readable(quote.title.ifBlank { quote.content }),
+                        linkedText(s.readable(quote.title.ifBlank { quote.content })),
                         fontSize = 17.sp,
                         lineHeight = 25.sp,
                         fontFamily = FontFamily.Serif,
@@ -102,7 +102,12 @@ private fun Prose(text: String, autoImages: Boolean) {
     @Composable
     fun paragraph(value: String) {
         if (value.isNotBlank())
-            Text(value.trim(), fontSize = 20.sp, lineHeight = 30.sp, fontFamily = FontFamily.Serif)
+            Text(
+                linkedText(value.trim()),
+                fontSize = 20.sp,
+                lineHeight = 30.sp,
+                fontFamily = FontFamily.Serif,
+            )
     }
     var start = 0
     for (match in imageUrl.findAll(text)) {

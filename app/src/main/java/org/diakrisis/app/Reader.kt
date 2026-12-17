@@ -9,16 +9,20 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.*
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.*
+import androidx.core.content.edit
 import androidx.core.net.toUri
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import java.net.URL
 import javax.net.ssl.HttpsURLConnection
 import kotlinx.coroutines.*
 import org.commonmark.node.*
+import org.commonmark.parser.IncludeSourceSpans
 import org.commonmark.parser.Parser
 
 object Ink {
@@ -137,14 +141,21 @@ fun RemoteImage(url: String, modifier: Modifier, showStatus: Boolean = false) {
         } else Unit
 }
 
-data class Article(val body: AnnotatedString, val images: List<String>, val links: List<String>)
+data class Article(
+    val body: AnnotatedString,
+    val images: List<String>,
+    val links: List<String>,
+    val positions: PassageMap,
+)
 
 fun markdown(
     source: String,
     quotes: List<String>,
     size: Int,
+    anchored: List<LocalAction> = emptyList(),
     formatText: (String) -> String = { it },
 ): Article {
+    val positions = PassageMap(source)
     val images = mutableListOf<String>()
     val links = mutableListOf<String>()
     val body = buildAnnotatedString {
@@ -172,6 +183,25 @@ fun markdown(
                 }
                 is Link -> links.add(node.destination)
             }
+            if (
+                length > start &&
+                    (node is org.commonmark.node.Text ||
+                        node is Code ||
+                        node is FencedCodeBlock ||
+                        node is IndentedCodeBlock)
+            )
+                positions.add(
+                    node,
+                    start,
+                    when (node) {
+                        is org.commonmark.node.Text -> formatText(node.literal)
+                        is Code -> node.literal
+                        is FencedCodeBlock -> node.literal
+                        is IndentedCodeBlock -> node.literal
+                        else -> ""
+                    },
+                    formatText,
+                )
             var child = node.firstChild
             while (child != null) {
                 render(child)
@@ -192,12 +222,30 @@ fun markdown(
                     is FencedCodeBlock -> SpanStyle(fontFamily = FontFamily.Monospace)
                     else -> null
                 }
+            if (node is Link && length > start && webLink(node.destination))
+                addStringAnnotation("url", node.destination, start, length)
             if (style != null && length > start) addStyle(style, start, length)
             if (node is Heading || node is org.commonmark.node.Paragraph || node is BlockQuote)
                 append("\n\n")
         }
-        render(Parser.builder().build().parse(source))
-        val text = toAnnotatedString().text
+        render(
+            Parser.builder()
+                .includeSourceSpans(IncludeSourceSpans.BLOCKS_AND_INLINES)
+                .build()
+                .parse(source)
+        )
+        val formatted = toAnnotatedString()
+        val text = formatted.text
+        for ((i, url) in webUrls(text)) {
+            if (formatted.getStringAnnotations("url", i, i + url.length).isEmpty()) {
+                addStringAnnotation("url", url, i, i + url.length)
+                addStyle(SpanStyle(color = Ink.firmament), i, i + url.length)
+                links.add(url)
+            }
+        }
+        anchored.mapNotNull(positions::restore).forEach {
+            addStyle(SpanStyle(color = Ink.abyss, background = Ink.halo), it.first, it.last + 1)
+        }
         Regex("nostr:[A-Za-z0-9]+").findAll(text).forEach {
             addStyle(SpanStyle(color = Ink.firmament), it.range.first, it.range.last + 1)
             links.add(it.value)
@@ -210,23 +258,45 @@ fun markdown(
                     addStyle(SpanStyle(color = Ink.abyss, background = Ink.halo), i, i + it.length)
             }
     }
-    return Article(body, images.distinct(), links.distinct())
+    return Article(body, images.distinct(), links.distinct(), positions)
 }
 
 @Composable
-fun Reader(event: Event, shelf: Shelf, quotes: List<String>, highlight: (String) -> Unit) {
-    var size by remember { mutableIntStateOf(19) }
+fun Reader(event: Event, shelf: Shelf, quotes: List<LocalAction>, highlight: (Passage) -> Unit) {
+    val prefs = LocalContext.current.prefs()
+    var size by remember { mutableIntStateOf(prefs.getInt("readerSize", 19)) }
+    fun resize(next: Int) {
+        size = next.coerceIn(14, 36)
+        prefs.edit { putInt("readerSize", size) }
+    }
     var show by remember(event.id) { mutableStateOf(false) }
     val article =
         remember(event.id, quotes, size, shelf.profiles) {
-            markdown(event.content, quotes, size) { shelf.readable(it, compactImages = false) }
+            markdown(
+                event.content,
+                quotes.filter { it.quoteStart == null }.map { it.content },
+                size,
+                quotes,
+            ) {
+                shelf.readable(it, compactImages = false)
+            }
         }
     var active by remember(event.id, article.body.text) { mutableIntStateOf(0) }
     var selection by remember(event.id, article.body.text) { mutableStateOf(TextRange.Zero) }
     val uri = androidx.compose.ui.platform.LocalUriHandler.current
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        TextButton({ size = maxOf(14, size - 2) }) { Text("A−") }
-        TextButton({ size = minOf(36, size + 2) }) { Text("A+") }
+        TextButton(
+            { resize(size - 2) },
+            Modifier.semantics { contentDescription = "Decrease text size" },
+        ) {
+            Text("A−")
+        }
+        TextButton(
+            { resize(size + 2) },
+            Modifier.semantics { contentDescription = "Increase text size" },
+        ) {
+            Text("A+")
+        }
         if (selection.collapsed)
             Text(
                 "Select text to highlight",
@@ -235,9 +305,9 @@ fun Reader(event: Event, shelf: Shelf, quotes: List<String>, highlight: (String)
             )
         else
             Act("Highlight") {
-                highlight(
-                    article.body.text.substring(active + selection.min, active + selection.max)
-                )
+                article.positions
+                    .select(active + selection.min, active + selection.max)
+                    ?.let(highlight)
                 selection = TextRange.Zero
             }
     }
@@ -251,13 +321,17 @@ fun Reader(event: Event, shelf: Shelf, quotes: List<String>, highlight: (String)
             if (start >= end) return
             val part = body.subSequence(start, end)
             if (part.text.isBlank()) return
+            var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
             BasicTextField(
                 TextFieldValue(part, if (active == start) selection else TextRange.Zero),
                 {
                     active = start
                     selection = it.selection
                 },
-                Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                Modifier.fillMaxWidth().padding(vertical = 8.dp).articleLinks(part, { layout }) {
+                    runCatching { uri.openUri(it) }
+                },
+                onTextLayout = { layout = it },
                 readOnly = true,
                 textStyle =
                     TextStyle(
@@ -279,7 +353,7 @@ fun Reader(event: Event, shelf: Shelf, quotes: List<String>, highlight: (String)
         }
         passage(offset, body.length)
         article.links
-            .filter { it.toUri().scheme in listOf("https", "nostr") }
+            .filter { webLink(it) || it.toUri().scheme == "nostr" }
             .forEach { link ->
                 TextButton({ runCatching { uri.openUri(link) } }) {
                     Text(shelf.readable(link), maxLines = 2)
