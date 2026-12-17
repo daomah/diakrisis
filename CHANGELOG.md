@@ -1,5 +1,9 @@
 # Android test builds
 
+## Alpha 11
+
+- Show the installed alpha version and “Build fresh test list” at the top of Settings, including before the first reading list exists.
+
 ## Alpha 10
 
 - Add “Build fresh test list” in Settings for repeatable testing in alpha debug builds. Each test uses the normal recommendation and timing pipeline without consuming a scheduled slot.

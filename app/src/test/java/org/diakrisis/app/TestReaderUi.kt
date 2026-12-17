@@ -342,6 +342,31 @@ class TestReaderUi {
     }
 
     @Test
+    fun testListIsVisibleBeforeFirstListAndUsesInitialBuild() {
+        var first = 0
+        ui.setContent {
+            Settings(
+                org.robolectric.RuntimeEnvironment.getApplication(),
+                Sources(),
+                false,
+                false,
+                {},
+                {},
+                null,
+                { first++ },
+                { fail() },
+                false,
+                {},
+                {},
+                {},
+            )
+        }
+        ui.onNodeWithText("Alpha testing · ${BuildConfig.VERSION_NAME}").assertIsDisplayed()
+        ui.onNodeWithText("Build fresh test list").assertIsDisplayed().performClick()
+        ui.runOnIdle { assertEquals(1, first) }
+    }
+
+    @Test
     fun testListRemainsAvailableAfterBuildingAhead() {
         var requests = 0
         ui.setContent {

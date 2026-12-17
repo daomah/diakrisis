@@ -45,6 +45,27 @@ fun Settings(
         Modifier.verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        if (alphaTesting) {
+            Heading("Alpha testing · ${BuildConfig.VERSION_NAME}")
+            Button(
+                onClick = if (issue == null) build else testBuild,
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !building,
+            ) {
+                Text("Build fresh test list")
+            }
+            Text(
+                when {
+                    building -> "A reading list is being built."
+                    issue == null ->
+                        "Build your first list from your follows or starter packs. You can repeat this test anytime."
+                    else ->
+                        "Replaces this list without carrying over unread cards. Your schedule and Library stay intact."
+                },
+                style = MaterialTheme.typography.bodySmall,
+            )
+            HorizontalDivider()
+        }
         OutlinedButton(setup) { Text("Revisit reading setup") }
         Heading("Reading schedule")
         Text("Each reading list is a fixed set of notes and articles.")
@@ -52,13 +73,6 @@ fun Settings(
             Text("Building early uses your next scheduled reading list.")
             Button(build, enabled = !building && current <= now()) {
                 Text("Build next reading list early")
-            }
-            if (alphaTesting) {
-                OutlinedButton(testBuild, enabled = !building) { Text("Build fresh test list") }
-                Text(
-                    "Alpha only. Replaces this list without carrying over unread cards. Your schedule and Library stay intact.",
-                    style = MaterialTheme.typography.bodySmall,
-                )
             }
         }
         OutlinedTextField(size, { size = it }, label = { Text("Cards per reading list") })
