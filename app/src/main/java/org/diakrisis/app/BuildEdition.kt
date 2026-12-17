@@ -152,14 +152,15 @@ class BuildEdition(private val context: Context, params: WorkerParameters) :
                 val slot =
                     slotForBuild(context.schedule(), ZonedDateTime.now(), current, timed)
                         ?: return@withLock if (timed != 0L) Result.success() else Result.failure()
-                val events = store.read()
+
                 val seeds = context.starters().map { it.aTag() }
                 val authors =
                     store
                         .follows()
                         .map { it.pubkey }
                         .ifEmpty {
-                            events
+                            store
+                                .packs()
                                 .filter { it.kind in packKinds }
                                 .sortedByDescending { it.address in seeds }
                                 .take(3)
@@ -167,6 +168,7 @@ class BuildEdition(private val context: Context, params: WorkerParameters) :
                                 .distinct()
                         }
                 if (authors.isEmpty()) return@withLock Result.failure()
+                val events = store.forRanking(authors, prefs.getInt("sourceOffset", 0))
                 val fetching = elapsedRealtime()
                 setProgress(workDataOf("stage" to "Finding notes and articles…"))
                 Relays(context, store, events).use { relays ->

@@ -236,15 +236,19 @@ class TestStorage {
             sql.execSQL(
                 """INSERT INTO LocalAction VALUES(30003,'[["d","Later"],["e","a"]]','','a',null,'manual',42,'keep','private',null,1)"""
             )
+            sql.execSQL(
+                """INSERT INTO Cached VALUES('a','{"kind":1,"pubkey":"author","created_at":12,"tags":[]}','wss://example.org',1)"""
+            )
             sql.version = 1
         }
         Room.databaseBuilder(app, Library::class.java, name)
-            .addMigrations(upgrade1)
+            .addMigrations(upgrade1, upgrade2)
             .allowMainThreadQueries()
             .build()
             .let {
                 val s = it.store()
                 assertEquals(listOf("a"), s.history())
+                assertEquals(12L, s.forAuthors(listOf(1), listOf("author")).single().createdAt)
                 assertEquals("author", s.follows().single().pubkey)
                 val save = s.actions().single()
                 assertEquals("keep", save.localId)

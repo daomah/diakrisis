@@ -118,3 +118,41 @@ val upgrade1 =
                 }
         }
     }
+
+val upgrade2 =
+    object : Migration(2, 3) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE Cached ADD COLUMN kind INTEGER NOT NULL DEFAULT -1")
+            db.execSQL("ALTER TABLE Cached ADD COLUMN pubkey TEXT NOT NULL DEFAULT ''")
+            db.execSQL("ALTER TABLE Cached ADD COLUMN createdAt INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE Cached ADD COLUMN tags TEXT NOT NULL DEFAULT '[]'")
+            var after = ""
+            do {
+                val rows = mutableListOf<Pair<String, String>>()
+                db.query(
+                        "SELECT id,json FROM Cached WHERE id>? ORDER BY id LIMIT 32",
+                        arrayOf(after),
+                    )
+                    .use { cursor ->
+                        while (cursor.moveToNext()) rows +=
+                            cursor.getString(0) to cursor.getString(1)
+                    }
+                for ((id, json) in rows) {
+                    after = id
+                    val e = runCatching { org.json.JSONObject(json) }.getOrNull() ?: continue
+                    db.execSQL(
+                        "UPDATE Cached SET kind=?,pubkey=?,createdAt=?,tags=? WHERE id=?",
+                        arrayOf<Any>(
+                            e.optInt("kind", -1),
+                            e.optString("pubkey"),
+                            e.optLong("created_at"),
+                            e.optJSONArray("tags")?.toString() ?: "[]",
+                            id,
+                        ),
+                    )
+                }
+            } while (rows.isNotEmpty())
+            db.execSQL("CREATE INDEX index_Cached_kind_pubkey ON Cached(kind,pubkey)")
+            db.execSQL("CREATE INDEX index_Cached_createdAt ON Cached(createdAt)")
+        }
+    }

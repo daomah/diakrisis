@@ -59,7 +59,19 @@ data class Shelf(
 }
 
 fun Store.snapshot(c: Context): Shelf {
-    val events = events().mapNotNull { Event.fromJsonOrNull(it.json) }
+    val base =
+        kept().decode() + packs() + if (current() == null) recent(40).decode() else emptyList()
+    val refs = base.flatMap { references(it.content) }
+    val related =
+        related(
+            refs.filterNot { it.profile }.map { it.hex } + base.flatMap { it.conversationIds() }
+        )
+    val posts = base + related
+    val people =
+        posts.map { it.pubKey } +
+            posts.filter { it.kind in packKinds }.flatMap { it.members() } +
+            (refs + related.flatMap { references(it.content) }).filter { it.profile }.map { it.hex }
+    val events = posts + authored(listOf(0), people)
     val latest = events.latest()
     val seeds = c.starters().map { it.aTag() }
     return Shelf(

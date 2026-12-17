@@ -48,7 +48,24 @@ fun List<Event>.latest() = sortedByDescending {
 
 fun Event.members() = values("p").distinct().filter(pubkeyPattern::matches)
 
-fun Store.read() = events().mapNotNull { Event.fromJsonOrNull(it.json) }.latest()
+fun List<Cached>.decode() = mapNotNull { Event.fromJsonOrNull(it.json) }
+
+fun Store.packs() = kinds(packKinds).decode().latest()
+
+fun Store.authored(kinds: List<Int>, keys: List<String>) =
+    keys.distinct().chunked(800).flatMap { forAuthors(kinds, it).decode() }.latest()
+
+fun Store.related(ids: List<String>) = ids.distinct().chunked(800).flatMap { byIds(it).decode() }
+
+fun Store.forRanking(authors: List<String>, offset: Int): List<Event> {
+    val batch = authorBatches(authors, offset).flatten()
+    val directory = authored(listOf(10002), batch)
+    val graph =
+        if (actions().any { it.kind in weights }) authored(listOf(3), batch) else emptyList()
+    val active = batch + graph.secondDegree(batch)
+    val signals = if (graph.isEmpty()) emptyList() else authored(weights.keys.toList(), active)
+    return (directory + graph + signals + kept().decode() + recent(3000).decode()).latest()
+}
 
 // Fit three batches of three 80-author filters per kind into bounded REQs.
 // Advance the starting point even when a full follow list fits, to vary relay coverage.
@@ -83,7 +100,8 @@ class Relays(private val context: Context, private val store: Store, initial: Li
         ConcurrentHashMap(events.associateBy { it.id })
     }
 
-    fun buildEvents() = snapshot?.values?.toList()?.latest() ?: store.read()
+    fun buildEvents() =
+        snapshot?.values?.toList()?.latest() ?: store.kinds(listOf(10002)).decode().latest()
 
     companion object {
         private val connections = Semaphore(3)
@@ -156,7 +174,22 @@ class Relays(private val context: Context, private val store: Store, initial: Li
                                     e.valid()
                             }
                             if (accepted.isEmpty()) continue
-                            store.cache(accepted.map { Cached(it.id, it.toJson(), url, now()) })
+                            store.cache(
+                                accepted.map {
+                                    Cached(
+                                        it.id,
+                                        it.toJson(),
+                                        url,
+                                        now(),
+                                        it.kind,
+                                        it.pubKey,
+                                        it.createdAt,
+                                        org.json
+                                            .JSONArray(it.tags.map { row -> row.toList() })
+                                            .toString(),
+                                    )
+                                }
+                            )
                             accepted.forEach { snapshot?.put(it.id, it) }
                             verified.addAll(accepted)
                         }
@@ -214,15 +247,14 @@ class Relays(private val context: Context, private val store: Store, initial: Li
         packsReady()
         val people =
             store
-                .read()
+                .packs()
                 .filter { it.kind in packKinds }
                 .sortedByDescending { e -> seeds.any { it.aTag() == e.address } }
                 .take(12)
                 .flatMap { listOf(it.pubKey) + it.members().take(8) }
                 .distinct()
         profiles(people)
-        val sample =
-            store.read().filter { it.kind in packKinds }.take(5).flatMap { it.members().take(6) }
+        val sample = store.packs().take(5).flatMap { it.members().take(6) }
         if (sample.isNotEmpty())
             query(urls, listOf(Filter(authors = sample, kinds = listOf(1), limit = 8)))
     }
@@ -240,7 +272,7 @@ class Relays(private val context: Context, private val store: Store, initial: Li
         // A single REQ can resolve both records on a fallback or NIP-05 relay.
         val first = (identity.relays.take(1) + fallback).distinct().take(3)
         val found = query(first, seedFilters(key))
-        val cached = store.read()
+        val cached = store.authored(listOf(3, 10002), listOf(key))
         if (found.none { it.kind == 3 }) {
             val remaining =
                 (routes(listOf(key), cached) + identity.relays).distinct() - first.toSet()
@@ -249,9 +281,11 @@ class Relays(private val context: Context, private val store: Store, initial: Li
             }
         }
         val list =
-            (if (found.any { it.kind == 3 }) cached else store.read()).firstOrNull {
-                it.kind == 3 && it.pubKey == key
-            }
+            (if (found.any { it.kind == 3 }) cached
+                else store.authored(listOf(3, 10002), listOf(key)))
+                .firstOrNull {
+                    it.kind == 3 && it.pubKey == key
+                }
                 ?: throw ImportProblem(
                     "Public key found, but no verified follow list was available. Retry or check fallback relays in Settings."
                 )
@@ -273,7 +307,9 @@ class Relays(private val context: Context, private val store: Store, initial: Li
         val ids = cards.map { it.id }.toSet()
         val cached =
             snapshot
-                ?: store.events().mapNotNull { Event.fromJsonOrNull(it.json) }.associateBy { it.id }
+                ?: (store.related(ids.toList()) + store.kinds(listOf(0)).decode()).associateBy {
+                    it.id
+                }
         val notes = ids.mapNotNull { cached[it] }
         val refs = notes.flatMap { references(it.content) }
         val quotes = refs.filterNot { it.profile }.map { it.hex }.distinct().take(40)
@@ -316,7 +352,18 @@ class Relays(private val context: Context, private val store: Store, initial: Li
                 fallback.drop(index % fallback.size) + fallback.take(index % fallback.size)
             val destinations =
                 (preferred.take(1) + backups + preferred.drop(1)).distinct().filter(::available)
-            val filters = postFilters(batch, includeGraph)
+            val needed =
+                if (includeGraph)
+                    batch.toSet() -
+                        store
+                            .forAuthors(listOf(3), batch)
+                            .filter { now() - it.fetched < 86400 }
+                            .map { it.pubkey }
+                            .toSet()
+                else emptySet()
+            val filters =
+                postFilters(batch, false) +
+                    needed.chunked(80).map { Filter(authors = it, kinds = listOf(3), limit = 20) }
             destinations.take(if (batches.size == 1) 3 else 2).map { it to filters }
         }
         request((0..2).flatMap { i -> plans.mapNotNull { it.getOrNull(i) } })

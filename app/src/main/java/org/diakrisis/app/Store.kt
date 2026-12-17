@@ -25,12 +25,16 @@ fun Event.valid() = runCatching {
 }
     .getOrDefault(false)
 
-@Entity
+@Entity(indices = [Index("kind", "pubkey"), Index("createdAt")])
 data class Cached(
     @PrimaryKey val id: String,
     val json: String,
     val relay: String,
     val fetched: Long,
+    @ColumnInfo(defaultValue = "-1") val kind: Int,
+    @ColumnInfo(defaultValue = "''") val pubkey: String,
+    @ColumnInfo(defaultValue = "0") val createdAt: Long,
+    @ColumnInfo(defaultValue = "'[]'") val tags: String,
 )
 
 @Entity
@@ -114,7 +118,33 @@ fun template(
 abstract class Store {
     @Insert(onConflict = OnConflictStrategy.REPLACE) abstract fun cache(rows: List<Cached>)
 
-    @Query("SELECT * FROM Cached") abstract fun events(): List<Cached>
+    @Query("SELECT * FROM Cached WHERE kind IN (:kinds)")
+    abstract fun kinds(kinds: List<Int>): List<Cached>
+
+    @Query(
+        "SELECT * FROM Cached WHERE kind IN (:kinds) AND pubkey IN (:authors) ORDER BY createdAt DESC"
+    )
+    abstract fun forAuthors(kinds: List<Int>, authors: List<String>): List<Cached>
+
+    @Query("SELECT * FROM Cached WHERE id IN (:ids)")
+    abstract fun byIds(ids: List<String>): List<Cached>
+
+    @Query("SELECT * FROM Cached WHERE kind IN (1,30023) ORDER BY createdAt DESC LIMIT :count")
+    abstract fun recent(count: Int): List<Cached>
+
+    @Query(
+        "SELECT * FROM Cached WHERE id IN (SELECT id FROM Slot UNION SELECT target FROM LocalAction)"
+    )
+    abstract fun kept(): List<Cached>
+
+    @Query("SELECT * FROM LocalAction ORDER BY createdAt DESC,rowid DESC")
+    abstract fun watchActions(): kotlinx.coroutines.flow.Flow<List<LocalAction>>
+
+    @Query("SELECT pubkey FROM Follow")
+    abstract fun watchFollows(): kotlinx.coroutines.flow.Flow<List<String>>
+
+    @Query("SELECT id FROM Slot ORDER BY position")
+    abstract fun watchCards(): kotlinx.coroutines.flow.Flow<List<String>>
 
     @Query(
         "DELETE FROM Cached WHERE fetched < :cutoff AND id NOT IN (SELECT target FROM LocalAction) AND id NOT IN (SELECT id FROM Slot)"
@@ -264,7 +294,7 @@ abstract class Store {
             Presented::class,
             BookmarkSet::class,
         ],
-    version = 2,
+    version = 3,
 )
 abstract class Library : RoomDatabase() {
     abstract fun store(): Store
@@ -281,7 +311,7 @@ abstract class Library : RoomDatabase() {
                                 Library::class.java,
                                 "diakrisis",
                             )
-                            .addMigrations(upgrade1)
+                            .addMigrations(upgrade1, upgrade2)
                             .build()
                             .also { db = it }
                 }
