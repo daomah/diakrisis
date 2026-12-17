@@ -328,7 +328,16 @@ fun App(c: Context) {
                 if (shelf == null) return@Column
                 fun act(event: Event, kind: Int, text: String = "", list: String = "Later") =
                     runTask {
-                        save(template(event, kind, text, shelf.issue?.scheduled ?: 0, list))
+                        save(
+                            template(
+                                event,
+                                kind,
+                                text,
+                                shelf.issue?.scheduled ?: 0,
+                                list,
+                                hint(event.id).orEmpty(),
+                            )
+                        )
                     }
                 fun follow(keys: List<String>, source: String, remove: Boolean = false) = runTask {
                     change(keys, source, remove)
@@ -381,6 +390,7 @@ fun App(c: Context) {
                                 { action -> runTask { delete(action) } },
                                 { action -> runTask { save(action) } },
                                 ::follow,
+                                { id, title -> runTask { renameList(id, title) } },
                             )
                         shelf.issue == null || tab == "Setup" ->
                             Welcome(
@@ -765,7 +775,14 @@ fun Pages(
                 }
             } else {
                 val card = s.cards[page]
-                val event = s.events[card.id] ?: return@HorizontalPager
+                val event = s.events[card.id]
+                if (event == null) {
+                    Column(Modifier.padding(24.dp)) {
+                        Heading("This item is unavailable")
+                        Text("The saved copy is missing. Swipe left to continue.")
+                    }
+                    return@HorizontalPager
+                }
                 var why by remember { mutableStateOf(false) }
 
                 val actions = s.actions.filter { it.target == card.id }
@@ -877,8 +894,6 @@ fun NoteActions(
     )
 }
 
-fun LocalAction.listName() = org.json.JSONArray(tags).getJSONArray(0).getString(1)
-
 @Composable
 fun Discernment(
     s: Shelf,
@@ -886,13 +901,16 @@ fun Discernment(
     delete: (LocalAction) -> Unit,
     save: (LocalAction) -> Unit,
     change: (List<String>, String, Boolean) -> Unit,
+    rename: (String, String) -> Unit = { _, _ -> },
 ) {
-    val categories = listOf("Later", "Lists", "Highlights", "Would boost", "Reactions", "Follows")
+    val categories =
+        listOf("Later", "Lists", "Highlights", "Would boost", "Reactions", "Follows", "Completed")
     var category by remember { mutableStateOf("Later") }
     val filtered =
         s.actions.filter {
             when (category) {
-                "Later" -> it.kind == 30003 && it.listName() == "Later"
+                "Later" -> it.kind == 30003 && it.listName() == "Later" && !it.completed
+                "Completed" -> it.kind == 30003 && it.completed && it.listName() == "Later"
                 "Lists" -> it.kind == 30003 && it.listName() != "Later"
                 "Highlights" -> it.kind == 9802
                 "Would boost" -> it.kind == 6 || it.kind == 16
@@ -956,13 +974,21 @@ fun Discernment(
                 }
                 if (edit) {
                     OutlinedTextField(text, { text = it })
+                    if (category == "Lists")
+                        TextButton(
+                            {
+                                rename(a.listId(), text.trim())
+                                edit = false
+                            },
+                            enabled = text.isNotBlank() && text.trim() != "Later",
+                        ) {
+                            Text("Rename entire list")
+                        }
                     Button(
                         {
                             if (a.kind == 30003) {
-                                val tags = org.json.JSONArray(a.tags)
-                                tags.getJSONArray(0).put(1, text)
-                                save(a.copy(tags = tags.toString()))
-                            } else save(a.copy(content = text))
+                                save(a.named(text.trim()).copy(completed = false))
+                            } else save(a.copy(content = text, quoteStart = null, quoteEnd = null))
                             edit = false
                         },
                         enabled = text.isNotBlank(),
@@ -971,7 +997,13 @@ fun Discernment(
                     }
                 }
             }
-            TextButton({ delete(a) }) { Text(if (category == "Later") "Done" else "Delete") }
+            Row {
+                if (category == "Later" || category == "Completed")
+                    TextButton({ save(a.copy(completed = !a.completed)) }) {
+                        Text(if (a.completed) "Restore" else "Done")
+                    }
+                TextButton({ delete(a) }) { Text("Delete") }
+            }
         }
     }
 }

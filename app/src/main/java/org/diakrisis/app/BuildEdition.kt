@@ -31,6 +31,7 @@ fun List<Pair<String, Int>>.signals() =
 
 fun recommend(db: Store, events: List<Event>, authors: List<String>, size: Int): List<Card> {
     val notes = events.filter { it.standalone() }
+    val shown = db.history().toHashSet()
     val eligible = notes.map { it.id }.toSet()
     val ids = notes.filter { it.kind == 30023 }.associate { it.address to it.id }
     val mine =
@@ -56,7 +57,9 @@ fun recommend(db: Store, events: List<Event>, authors: List<String>, size: Int):
     return edition(
         size,
         db.slots().map { it.card }.filter { it.id in eligible },
-        notes.map { Candidate(it.id, it.pubKey, it.createdAt, it.kind == 30023) },
+        notes
+            .filterNot { it.id in shown }
+            .map { Candidate(it.id, it.pubKey, it.createdAt, it.kind == 30023) },
         authors.toSet(),
         mine,
         public,

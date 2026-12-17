@@ -193,4 +193,71 @@ class TestStorage {
         assertEquals(posts.take(25).map { it.id }, result.map { it.id })
         assertTrue(result.none { it.window })
     }
+
+    @Test
+    fun historySurvivesRepeatedBuilds() {
+        val s = db.store()
+        val posts =
+            (1..6).map { Event("a".repeat(63) + it, key, now() - it, 1, emptyArray(), "hello", "") }
+        fun build(i: Long): List<Card> {
+            val cards = recommend(s, posts, listOf(key), 2)
+            s.replace(Issue(i, i, 2), cards)
+            return cards
+        }
+        val one = build(1)
+        s.reach(1, 0)
+        val two = build(2)
+        assertEquals(one.last().id, two.first().id)
+        assertTrue(two.first().rolled)
+        for (i in 3L..4L) assertTrue(build(i).none { c -> one.any { it.id == c.id } })
+        s.prune(4)
+        assertEquals(s.slots().map { it.card.id }.toSet(), s.history().toSet())
+    }
+
+    @Test
+    fun upgradeRealV1Schema() {
+        val app = RuntimeEnvironment.getApplication()
+        val name = "legacy.db"
+        val schema =
+            org.json
+                .JSONObject(java.io.File("schemas/org.diakrisis.app.Library/1.json").readText())
+                .getJSONObject("database")
+                .getJSONArray("entities")
+        app.openOrCreateDatabase(name, 0, null).use { sql ->
+            for (i in 0 until schema.length()) {
+                val row = schema.getJSONObject(i)
+                sql.execSQL(
+                    row.getString("createSql").replace("\${TABLE_NAME}", row.getString("tableName"))
+                )
+            }
+            sql.execSQL("INSERT INTO Issue VALUES (1,1,2,1)")
+            sql.execSQL("INSERT INTO Slot VALUES(0,'a','',0,0,1)")
+            sql.execSQL("INSERT INTO Follow VALUES('author','manual',2)")
+            sql.execSQL(
+                """INSERT INTO LocalAction VALUES(30003,'[["d","Later"],["e","a"]]','','a',null,'manual',42,'keep','private',null,1)"""
+            )
+            sql.version = 1
+        }
+        Room.databaseBuilder(app, Library::class.java, name)
+            .addMigrations(upgrade1)
+            .allowMainThreadQueries()
+            .build()
+            .let {
+                val s = it.store()
+                assertEquals(listOf("a"), s.history())
+                assertEquals("author", s.follows().single().pubkey)
+                val save = s.actions().single()
+                assertEquals("keep", save.localId)
+                assertEquals(42L, save.createdAt)
+                assertEquals("Later", s.sets().single().title)
+                s.save(save.copy(completed = true))
+                assertTrue(s.actions().single().completed)
+                assertEquals(3, weights[s.actions().single().kind])
+                s.save(template(Event(child, key, 1, 1, emptyArray(), "", ""), 30003, "", 2))
+                assertEquals(4, org.json.JSONArray(s.sets().single().tags).length())
+                s.delete(save)
+                assertEquals(3, org.json.JSONArray(s.sets().single().tags).length())
+                it.close()
+            }
+    }
 }
