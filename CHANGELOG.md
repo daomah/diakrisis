@@ -1,5 +1,11 @@
 # Android test builds
 
+## Alpha 14
+
+- Organize Settings into six sections with summaries. Save schedule changes independently of storage and relay settings.
+- Find the test list under Reading schedule and the build report under Diagnostics. Show full public keys and unconfirmed matches on request.
+- During a cold start or after a taste reset, skip decoding unrelated cached posts and avoid extracting topics from ineligible cards. Keep rollover context and check the local cache for quoted posts before contacting relays.
+
 ## Alpha 13
 
 - Choose active follow sources, refresh or remove a confirmed import and reset taste signals reversibly.
