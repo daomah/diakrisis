@@ -61,7 +61,7 @@ fun Members(e: Event, s: Shelf, avatars: Boolean, change: (List<String>, String,
         item {
             Heading(e.title)
             Text(e.tag("description"))
-            Text("By ${s.name(e.pubKey)}")
+            ProfileName(s, e.pubKey, prefix = "By ")
             Text("Follows stay on this device.", style = MaterialTheme.typography.bodyMedium)
             if (e.members().all { it in s.follows }) Text("Following everyone in this pack")
             else Act("Follow all privately") { change(e.members(), source, false) }
@@ -79,7 +79,7 @@ fun Members(e: Event, s: Shelf, avatars: Boolean, change: (List<String>, String,
                         color = Ink.lamb,
                     )
                 Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
-                    Text(s.name(key), fontWeight = FontWeight.Bold)
+                    ProfileName(s, key)
                     Text(s.readable(profile?.optString("about").orEmpty()), maxLines = 3)
                 }
                 if (key in s.follows)

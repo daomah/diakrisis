@@ -67,11 +67,7 @@ fun Pages(
                                             Ink.halo
                                         else Ink.midnight,
                                 )
-                                Text(
-                                    s.name(note.pubKey),
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(vertical = 5.dp),
-                                )
+                                ProfileName(s, note.pubKey, Modifier.padding(vertical = 5.dp))
                                 ContentGate(note) {
                                     Text(
                                         s.readable(note.title.ifBlank { note.content }),
@@ -120,7 +116,7 @@ fun Pages(
                                     if (card.rolled) "  ·  Carried over" else "",
                                 color = Ink.theotokos,
                             )
-                            Text(s.name(event.pubKey), fontWeight = FontWeight.Bold)
+                            ProfileName(s, event.pubKey)
                             ContentGate(event) {
                                 if (event.kind == 30023) {
                                     Heading(event.title)
@@ -149,7 +145,7 @@ fun Pages(
                             }
                             TextButton({ why = !why }) { Text("Why this is here") }
                             if (why) {
-                                Text(s.name(event.pubKey), fontWeight = FontWeight.Bold)
+                                ProfileName(s, event.pubKey)
                                 if (card.rolled)
                                     Text(
                                         "You didn’t reach this card in the last reading list. It carries over once."

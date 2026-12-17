@@ -72,12 +72,15 @@ fun Conversation(note: Event, s: Shelf) {
                         color = MaterialTheme.colorScheme.surfaceContainer,
                     ) {
                         Column(Modifier.fillMaxWidth().padding(12.dp)) {
-                            Text(
-                                (if (i == 0 && ids.size > 1) "Thread started by "
-                                else "In reply to ") + s.name(related.pubKey),
+                            ProfileName(
+                                s,
+                                related.pubKey,
+                                prefix =
+                                    if (i == 0 && ids.size > 1) "Thread started by "
+                                    else "In reply to ",
                                 color = MaterialTheme.colorScheme.primary,
                             )
-                            ContentGate(related) { Text(linkedText(s.readable(related.content))) }
+                            ContentGate(related) { Text(profileText(s, related.content)) }
                         }
                     }
                 }

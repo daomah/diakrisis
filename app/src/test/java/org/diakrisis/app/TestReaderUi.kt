@@ -442,4 +442,55 @@ class TestReaderUi {
         ui.onNodeWithText("‹ Follow sources").performClick()
         ui.onNodeWithText("Import follows").assertExists()
     }
+
+    @Test
+    fun authorOnlyHandsOffThePublicKeyAfterChoosingOpen() {
+        val app = org.robolectric.RuntimeEnvironment.getApplication()
+        val typed = profileIntent(key)
+        assertEquals("nostr:" + NPub.create(key), typed.dataString)
+        assertEquals(android.content.Intent.ACTION_VIEW, typed.action)
+        assertNull(typed.extras)
+        assertTrue(runCatching { profileIntent("nsec1bad") }.isFailure)
+        ui.setContent { ProfileName(shelf, key) }
+        ui.onNodeWithText("Max").performClick()
+        ui.onNodeWithText("Open in Nostr app").assertIsDisplayed()
+        ui.onNodeWithText("Copy npub").performClick()
+        ui.runOnIdle {
+            assertEquals(
+                NPub.create(key),
+                app.getSystemService(android.content.ClipboardManager::class.java)!!
+                    .primaryClip!!
+                    .getItemAt(0)
+                    .text
+                    .toString(),
+            )
+        }
+        ui.onNodeWithText("Close").performClick()
+        ui.onNodeWithText("Copy npub").assertDoesNotExist()
+    }
+
+    @Test
+    fun mentionsUseKeysEvenWhenTwoNamesMatch() {
+        val other =
+            shelf.copy(
+                profiles =
+                    mapOf(
+                        key to JSONObject().put("name", "Max"),
+                        id to JSONObject().put("name", "Max"),
+                    )
+            )
+        val text = "nostr:" + NPub.create(key) + " @" + NProfile.create(id, null)
+        var body = androidx.compose.ui.text.AnnotatedString("")
+        ui.setContent {
+            body = profileText(other, text)
+            androidx.compose.material3.Text(body)
+        }
+        ui.runOnIdle {
+            val links = body.getLinkAnnotations(0, body.length)
+            assertEquals(
+                listOf(key, id),
+                links.map { (it.item as androidx.compose.ui.text.LinkAnnotation.Clickable).tag },
+            )
+        }
+    }
 }

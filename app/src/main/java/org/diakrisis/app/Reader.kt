@@ -313,6 +313,7 @@ fun Reader(event: Event, shelf: Shelf, quotes: List<LocalAction>, highlight: (Pa
     }
     Column(Modifier.verticalScroll(rememberScrollState()).fillMaxWidth()) {
         Text(event.title, style = MaterialTheme.typography.headlineMedium, color = Ink.lamb)
+        ProfileName(shelf, event.pubKey, Modifier.padding(vertical = 8.dp))
         if (article.images.isNotEmpty() && !show)
             TextButton({ show = true }) { Text("Load images") }
         val body = article.body

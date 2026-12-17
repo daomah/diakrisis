@@ -112,7 +112,7 @@ fun Welcome(
                         .take(3)
                 if (samples.isNotEmpty()) Heading("Sample notes")
                 samples.forEach { note ->
-                    Text(linkedText(s.readable(note.content)), maxLines = 5)
+                    Text(profileText(s, note.content), maxLines = 5)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (s.actions.none { it.target == note.id })
                             Act("React privately") { react(note) }

@@ -69,8 +69,9 @@ fun Discernment(
         if (category == "Follows") {
             items(visible.toList(), key = { it }) { key ->
                 Text(s.sources.describe(key), style = MaterialTheme.typography.bodySmall)
-                TextButton({ change(listOf(key), "manual", true) }) {
-                    Text("Unfollow ${s.name(key)}")
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    ProfileName(s, key, Modifier.weight(1f))
+                    TextButton({ change(listOf(key), "manual", true) }) { Text("Unfollow") }
                 }
             }
         }
@@ -96,7 +97,7 @@ fun Discernment(
                 if (a.kind == 9802 || a.kind == 7)
                     Text(a.content, style = MaterialTheme.typography.titleMedium)
                 if (note != null) {
-                    Text(s.name(note.pubKey), fontWeight = FontWeight.Bold)
+                    ProfileName(s, note.pubKey)
                     Conversation(note, s)
                     if (note.kind == 1) NoteBody(note.content, s)
                     else Text(s.readable(note.title.ifBlank { note.content }), maxLines = 6)

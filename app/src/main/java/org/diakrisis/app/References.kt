@@ -5,7 +5,9 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.*
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.*
 import androidx.core.net.toUri
 import com.vitorpamplona.quartz.nip19Bech32.bech32.Bech32
@@ -61,11 +63,11 @@ fun NoteBody(source: String, s: Shelf, autoImages: Boolean = false) {
                 }
                 .toList()
         }
-    fun prose(value: String): String = s.readable(value, compactImages = false).trim()
+    fun prose(value: String) = value.trim()
     var offset = 0
     parts.forEach { (range, id) ->
         val before = prose(source.substring(offset, range.first))
-        if (before.isNotEmpty()) Prose(before, autoImages)
+        if (before.isNotEmpty()) Prose(before, s, autoImages)
         val quote = s.events[id]
         Column(
             Modifier.fillMaxWidth()
@@ -76,14 +78,10 @@ fun NoteBody(source: String, s: Shelf, autoImages: Boolean = false) {
             if (quote == null) {
                 Text("Quoted note unavailable", color = Ink.theotokos)
             } else {
-                Text(
-                    "Quoted from " + s.name(quote.pubKey),
-                    color = Ink.theotokos,
-                    fontWeight = FontWeight.Bold,
-                )
+                ProfileName(s, quote.pubKey, prefix = "Quoted from ", color = Ink.theotokos)
                 ContentGate(quote) {
                     Text(
-                        linkedText(s.readable(quote.title.ifBlank { quote.content })),
+                        profileText(s, quote.title.ifBlank { quote.content }),
                         fontSize = 17.sp,
                         lineHeight = 25.sp,
                         fontFamily = FontFamily.Serif,
@@ -94,16 +92,16 @@ fun NoteBody(source: String, s: Shelf, autoImages: Boolean = false) {
         offset = range.last + 1
     }
     val tail = prose(source.substring(offset))
-    if (tail.isNotEmpty()) Prose(tail, autoImages)
+    if (tail.isNotEmpty()) Prose(tail, s, autoImages)
 }
 
 @Composable
-private fun Prose(text: String, autoImages: Boolean) {
+private fun Prose(text: String, s: Shelf, autoImages: Boolean) {
     @Composable
     fun paragraph(value: String) {
         if (value.isNotBlank())
             Text(
-                linkedText(value.trim()),
+                profileText(s, value.trim(), false),
                 fontSize = 20.sp,
                 lineHeight = 30.sp,
                 fontFamily = FontFamily.Serif,
@@ -123,4 +121,32 @@ private fun Prose(text: String, autoImages: Boolean) {
         start = match.range.last + 1
     }
     paragraph(text.substring(start))
+}
+
+@Composable
+internal fun profileText(s: Shelf, source: String, compactImages: Boolean = true): AnnotatedString {
+    var selected by remember(source) { mutableStateOf<String?>(null) }
+    selected?.let { ProfileDialog(s, it) { selected = null } }
+    return buildAnnotatedString {
+        val text = if (compactImages) imageUrl.replace(source, "[Image]") else source
+        var offset = 0
+        for (m in token.findAll(text)) {
+            val ref = decode(m) ?: continue
+            append(linkedText(text.substring(offset, m.range.first)))
+            if (ref.profile) {
+                withLink(
+                    LinkAnnotation.Clickable(
+                        ref.hex,
+                        TextLinkStyles(SpanStyle(textDecoration = TextDecoration.Underline)),
+                    ) {
+                        selected = ref.hex
+                    }
+                ) {
+                    append("@" + s.name(ref.hex))
+                }
+            } else append(s.readable(m.value))
+            offset = m.range.last + 1
+        }
+        append(linkedText(text.substring(offset)))
+    }
 }
