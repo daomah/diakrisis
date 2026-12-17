@@ -139,6 +139,12 @@ fun Pages(
                                             !event.sensitive(),
                                     )
                                 }
+                                if (event.kind == 1)
+                                    LinkPreviews(
+                                        event.content,
+                                        page == pager.settledPage,
+                                        event.sensitive(),
+                                    )
                                 NoteActions(event, actions, remove, act)
                             }
                             TextButton({ why = !why }) { Text("Why this is here") }

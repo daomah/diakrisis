@@ -103,6 +103,7 @@ fun Settings(
             )
         }
         ImagePreference()
+        PreviewPreference()
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Load avatars from external hosts", Modifier.weight(1f))
             Switch(

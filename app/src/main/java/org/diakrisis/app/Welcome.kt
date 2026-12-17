@@ -43,6 +43,7 @@ fun Welcome(
             if (step == "review") {
                 Heading("Ready to read?")
                 ImagePreference()
+                PreviewPreference()
                 Text(
                     if (s.follows.isEmpty()) "We'll start with voices from the featured packs."
                     else "Your reading list will draw from ${s.follows.size} private follows."

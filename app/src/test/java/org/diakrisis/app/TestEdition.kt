@@ -316,4 +316,32 @@ class TestEdition {
             },
         )
     }
+
+    @Test
+    fun previewsRejectPrivateDestinationsAndNonWebContent() {
+        for (link in
+            listOf(
+                "http://example.org",
+                "https://localhost",
+                "https://127.0.0.1",
+                "https://[::1]",
+                "https://a.local",
+                "https://example.org:9000",
+                "https://example.org/x.jpg",
+                "https://name@example.org/page",
+                "file:///example",
+            )) assertFalse(link, previewable(link))
+        for (ip in
+            listOf(
+                "127.0.0.1",
+                "::1",
+                "10.0.0.1",
+                "192.168.0.1",
+                "169.254.169.254",
+                "100.64.0.1",
+                "fc00::1",
+                "fe80::2",
+            )) assertFalse(ip, publicAddress(java.net.InetAddress.getByName(ip)))
+        assertTrue(previewable("https://example.org/article"))
+    }
 }

@@ -313,4 +313,31 @@ class TestReaderUi {
         ui.onNode(isToggleable()).assertIsOn().performClick()
         ui.runOnIdle { assertFalse(app.autoImages()) }
     }
+
+    @Test
+    fun previewNeedsSeparateConsentAndUsesOnlyText() {
+        val app = org.robolectric.RuntimeEnvironment.getApplication()
+        assertFalse(app.automaticPreviews())
+        val html =
+            """<html><head><title>Fallback</title><meta content="Tea &amp; Coffee" property="og:title"><meta name='description' content='A short essay.'><meta property="og:image" content="https://cdn.example.org/hidden.png"></head></html>"""
+        assertEquals(Preview("Tea & Coffee", "A short essay."), parsePreview(html))
+        assertEquals("Fallback", parsePreview("<title>Fallback</title>")?.title)
+        assertNull(parsePreview("<script>alert('x')</script>"))
+        ui.setContent { Column { LinkPreviews("Go to https://example.org/story.", true, false) } }
+        ui.onNodeWithText("Load preview · example.org").assertIsDisplayed()
+    }
+
+    @Test
+    fun sensitivePreviewStillNeedsTapWhenAutoIsEnabled() {
+        val app = org.robolectric.RuntimeEnvironment.getApplication()
+        app.prefs().edit().putBoolean("linkPreviews", true).apply()
+        ui.setContent {
+            Column {
+                LinkPreviews("https://example.org/a", true, true)
+                LinkPreviews("https://another.example.org/b", false, false)
+            }
+        }
+        ui.onNodeWithText("Load preview · example.org").assertIsDisplayed()
+        ui.onNodeWithText("another.example.org", substring = true).assertDoesNotExist()
+    }
 }
