@@ -361,6 +361,8 @@ class TestReaderUi {
                 {},
             )
         }
+        ui.onNodeWithText("Cards per reading list").assertDoesNotExist()
+        ui.onNodeWithText("Reading schedule").performClick()
         ui.onNodeWithText("Build next reading list early").assertIsNotEnabled()
         ui.onNodeWithText("Build fresh test list").performClick().performClick()
         ui.runOnIdle { assertEquals(2, requests) }
@@ -403,11 +405,41 @@ class TestReaderUi {
         ui.setContent {
             Settings(app, sources, false, false, {}, {}, null, {}, {}, false, {}, {}, {})
         }
+        ui.onNodeWithText("Follow sources").performClick()
         ui.onAllNodesWithText("Use only")[0].performScrollTo().assertIsDisplayed().performClick()
         ui.runOnIdle {
             assertEquals(setOf("others"), app.prefs().getStringSet("disabledSources", null))
         }
         ui.onNodeWithText("Enable all sources").performScrollTo().assertIsDisplayed().performClick()
         ui.runOnIdle { assertTrue(app.prefs().getStringSet("disabledSources", null)!!.isEmpty()) }
+    }
+
+    @Test
+    fun settingsKeepFormsAndDiagnosticsSeparate() {
+        val app = org.robolectric.RuntimeEnvironment.getApplication()
+        app.prefs().edit().putString("localReport", "test report").apply()
+        ui.setContent {
+            Settings(app, Sources(), false, false, {}, {}, null, {}, {}, false, {}, {}, {})
+        }
+        ui.onNode(hasSetTextAction()).assertDoesNotExist()
+        ui.onNodeWithText("Review build report").assertDoesNotExist()
+        ui.onNodeWithText("Reading schedule").performClick()
+        ui.onNodeWithText("Cache days").assertDoesNotExist()
+        ui.onAllNodes(hasSetTextAction())[0].performTextReplacement("17")
+        ui.onNodeWithText("Save schedule").performScrollTo().performClick()
+        ui.runOnIdle {
+            assertEquals(17, app.prefs().getInt("size", 0))
+            assertFalse(app.prefs().contains("days"))
+        }
+        ui.onNodeWithText("‹ Settings").performScrollTo().performClick()
+        ui.onNodeWithText("17 cards", substring = true).assertExists()
+        ui.onNodeWithText("Diagnostics").performScrollTo().performClick()
+        ui.onNodeWithText("Review build report").assertIsDisplayed()
+        ui.onNodeWithText("‹ Settings").performClick()
+        ui.onNodeWithText("Follow sources").performScrollTo().performClick()
+        ui.onNodeWithText("Import follows").performClick()
+        ui.onNodeWithText("npub or NIP-05").assertExists()
+        ui.onNodeWithText("‹ Follow sources").performClick()
+        ui.onNodeWithText("Import follows").assertExists()
     }
 }
