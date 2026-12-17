@@ -4,6 +4,8 @@ Diakrisis is an Android Nostr reader for people who contribute by choosing what 
 
 Each reading list has a last page. Turn through one card at a time, highlight a passage or save an article for later. At the end, “You're caught up” shows what you kept. By default you get up to 25 cards at 07:00 and 19:00 local time. Android may delay background work to conserve battery or wait for a connection. Building early uses the next slot.
 
+Settings → Reading schedule shows when the current list was built, whether you used a slot early and the next scheduled time. When Android delays work, returning to the app checks for the latest due list. If a build fails or finds no eligible cards, your previous list stays readable. Scheduled builds retry up to twice when sources are available. “Build overdue reading list” requests the missed slot and leaves the next one available.
+
 In alpha debug builds, once you have a reading list, Settings → Reading schedule → Build fresh test list lets you run another discovery test even after building early. Each successful test replaces the current list, skips unread carryovers and leaves your scheduled slots alone. Starting in Alpha 13, test lists have their own author rotation and never enter normal presentation history. Repeated tests can surface the same post. Test actions still contribute to taste. Earlier builds combined regular and test history, so old entries expire together. If no fresh cards are available, your current list stays in place. Private actions stay in Library.
 
 New reading lists skip replies. If you saved a reply or have one in an older reading list, tap “Show conversation” to read the thread opener and parent when available. Missing context is requested from fallback relays when you tap.
@@ -11,6 +13,8 @@ New reading lists skip replies. If you saved a reply or have one in an older rea
 Start with a follow pack and no account. A public identity can optionally seed your follows via npub, NIP-05 or Amber. Even “Would boost” is a private shortlist. The app never asks for a secret key, signs events or publishes your actions.
 
 Tap an underlined author or mention in a note to see their public key. Choose “Open in Nostr app” to send that npub to a compatible app in the same Android profile, or copy it. Opening a profile leaves your local follows unchanged.
+
+Library → Completed separates **Finished reading lists** from **Done in Later**. Reaching the recap records the ordered card IDs and list metadata on this device. Expand a list to see cached cards. Lists follow the cache retention setting (30 days by default). Test lists are labeled separately and have no effect on normal presentation history. Older versions only retained the current list, which can be recovered on upgrade if you were on the recap. Marking a saved item Done moves it out of Later and keeps the save.
 
 Reading holds your current reading list. Library keeps your private actions. Later is a reading queue, and Lists holds the collections you name. Select text in an article to highlight it.
 

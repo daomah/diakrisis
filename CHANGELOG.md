@@ -1,5 +1,11 @@
 # Android test builds
 
+## Alpha 17
+
+- Recover the most recent overdue slot on resume. Preserve the current list if a scheduled build fails or returns no cards, and retry transient failures up to twice.
+- Show slot times and the last scheduled result under Reading schedule. Identify test, manual and scheduled work in the local build report.
+- Keep completed lists on device and show their cached contents separately from saved items marked Done. Recover the current list on upgrade if the saved page is its recap.
+
 ## Alpha 16
 
 - Choose whose public picks to read, independently of following the same people. Preview bulk imports and manage trusted curators in Library.
