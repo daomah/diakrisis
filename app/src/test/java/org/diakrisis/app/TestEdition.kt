@@ -254,4 +254,66 @@ class TestEdition {
         assertFalse(webLink("javascript:alert(1)"))
         assertEquals("https://example.org/a", webUrls("Go https://example.org/a.").single().second)
     }
+
+    @Test
+    fun rankAuthorAndTopicsButAllowRepeatedAuthors() {
+        val earlier =
+            Candidate("kept", "writer", now - 100, false, "orchards pruning heritage apples")
+        val a = Candidate("a", "writer", now - 20, false, "public libraries")
+        val b = Candidate("b", "writer", now - 21, false, "wildflower meadows")
+        val other = Candidate("c", "new", now, false, "nothing here")
+        val related = Candidate("d", "new", now - 10, false, "heritage apples orchards")
+        val cards =
+            edition(
+                4,
+                emptyList(),
+                listOf(earlier, other, a, b, related),
+                setOf("writer", "new"),
+                mapOf("kept" to 4),
+                emptyMap(),
+                now,
+                setOf("kept"),
+            )
+        assertEquals("c", cards.last().id)
+        assertTrue(cards.first { it.id == "d" }.why.contains("apples"))
+        assertTrue(cards.take(3).count { it.id in listOf("a", "b") } == 2)
+    }
+
+    @Test
+    fun differentNotesCanConnectCurators() {
+        val saved = Candidate("s", "a", now, false, "apple orchard pruning")
+        val related = Candidate("r", "b", now, false, "apple orchard seeds")
+        val other = Candidate("o", "c", now, false, "Other things")
+        val result =
+            edition(
+                3,
+                emptyList(),
+                listOf(saved, related, other),
+                emptySet(),
+                mapOf("s" to 4),
+                mapOf("person" to mapOf("r" to 3, "o" to 4)),
+                now,
+                setOf("s"),
+                mapOf("person" to "Max"),
+            )
+        assertTrue(result.single { it.id == "o" }.why.contains("Max highlighted"))
+    }
+
+    @Test
+    fun similarStoriesAndGreetingsMoveDown() {
+        val items =
+            listOf(
+                    "apples orchards harvest gardens autumn trees",
+                    "apples orchards harvest gardens autumn trees",
+                    "walking routes",
+                    "GM!",
+                )
+                .mapIndexed { i, text -> Candidate(i.toString(), "writer", now - i, false, text) }
+        assertEquals(
+            listOf("0", "2", "3", "1"),
+            edition(4, emptyList(), items, setOf("writer"), emptyMap(), emptyMap(), now).map {
+                it.id
+            },
+        )
+    }
 }

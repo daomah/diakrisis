@@ -22,7 +22,12 @@ data class Candidate(
     val author: String,
     val time: Long,
     val article: Boolean = false,
-)
+    val text: String = "",
+    val hashtags: List<String> = emptyList(),
+) {
+    val terms =
+        topics(text) + hashtags.take(12).map { it.lowercase().take(32) }.filter { it.isNotBlank() }
+}
 
 data class Card(
     val id: String,
@@ -48,41 +53,69 @@ fun edition(
     mine: Signals,
     public: Map<String, Signals>,
     now: Long,
+    shown: Set<String> = emptySet(),
+    names: Map<String, String> = emptyMap(),
 ): List<Card> {
     val carry = previous.filter { !it.seen && !it.rolled }.take(size).map { it.copy(rolled = true) }
-    val known = previous.map { it.id }.toSet()
-    val affinity = public.mapValues { overlap(mine, it.value) }.filterValues { it > 0 }
+    val known = previous.map { it.id }.toSet() + shown
+    val interest = Interest(candidates, mine)
+    val affinity =
+        public
+            .mapValues { (_, actions) ->
+                max(overlap(mine, actions), interest.thematicOverlap(actions))
+            }
+            .filterValues { it > 0 }
     val top = affinity.values.maxOrNull() ?: 0.0
+    val byTarget = mutableMapOf<String, MutableList<Pair<String, Double>>>()
+    affinity.forEach { (person, agreement) ->
+        public.getValue(person).forEach { (id, weight) ->
+            byTarget.getOrPut(id) { mutableListOf() }.add(person to agreement * weight)
+        }
+    }
     val ranked =
         candidates
             .distinctBy { it.id }
             .filter { it.id !in known && it.time <= now }
             .mapNotNull { note ->
-                val voters = affinity.filterKeys { public[it]?.containsKey(note.id) == true }
-                val moderate = voters.any { it.value / top in 0.2..0.4 }
-                val direct = note.author in follows
-                if (!direct && voters.isEmpty()) return@mapNotNull null
-                val why =
-                    if (voters.isEmpty()) "From your follows and packs"
-                    else
-                        "Chosen by ${voters.size} like-minded curator" +
-                            if (voters.size == 1) "" else "s"
-                val score =
-                    voters.entries.sumOf { (key, value) ->
-                        value * public.getValue(key).getValue(note.id)
-                    }
+                val voters = byTarget[note.id].orEmpty()
+                val moderate = voters.filter { affinity.getValue(it.first) / top in 0.2..0.4 }
+                val window = moderate.isNotEmpty()
+                if (note.author !in follows && voters.isEmpty()) return@mapNotNull null
+                val evidence = interest.evidence(note)
+                val best = (if (window) moderate else voters).maxByOrNull { it.second }?.first
+                val why = buildList {
+                    if (window) add("Window pick from a curator with partial overlap.")
+                    if (best != null) {
+                        val action =
+                            when (public.getValue(best)[note.id]) {
+                                4 -> "highlighted"
+                                3 -> "saved"
+                                2 -> "reposted"
+                                else -> "reacted to"
+                            }
+                        val curator = names[best] ?: "Curator " + best.take(8)
+                        add("$curator $action this.")
+                    } else add("From your follows or a starter pack.")
+                    addAll(evidence.reasons)
+                }
+                    .joinToString(" ")
+                val score = 0.01 + voters.sumOf { it.second }
                 val decay = 1.0 / (1.0 + (now - note.time) / 86400.0)
-                val rank =
-                    (if (voters.isEmpty()) 0.01 else score) * decay * if (note.article) 1.5 else 1.0
-                Card(note.id, why, moderate) to rank
+                Scored(Card(note.id, why, window), note, score * decay * evidence.multiplier)
             }
-            .sortedByDescending { it.second }
-            .map { it.first }
     val quota =
         ((size * .15).roundToInt() - carry.count { it.window }).coerceIn(0, size - carry.size)
-    val window = ranked.filter { it.window }.take(quota)
+    val carried = carry.mapNotNull { card -> candidates.find { it.id == card.id } }
+    val picks = varied(ranked.filter { it.card.window }, quota, carried)
+    val window = picks.map { it.card }
     val result =
-        ranked.filterNot { it.window }.take(size - carry.size - window.size).toMutableList()
+        varied(
+                ranked.filterNot { it.card.window },
+                size - carry.size - window.size,
+                carried + picks.map { it.candidate },
+            )
+            .map { it.card }
+            .toMutableList()
     window.forEachIndexed { i, card ->
         result.add(
             ((i + 1) * (result.size + 1) / (window.size + 1)).coerceAtMost(result.size),

@@ -54,16 +54,40 @@ fun recommend(db: Store, events: List<Event>, authors: List<String>, size: Int):
                     }
                     .signals()
             }
+    val names =
+        db.authored(listOf(0), public.keys.toList())
+            .mapNotNull { profile ->
+                val data =
+                    runCatching { org.json.JSONObject(profile.content) }.getOrNull()
+                        ?: return@mapNotNull null
+                val name =
+                    data
+                        .optString("display_name")
+                        .ifBlank { data.optString("name") }
+                        .trim()
+                        .take(48)
+                if (name.isEmpty()) null else profile.pubKey to name
+            }
+            .toMap()
     return edition(
         size,
         db.slots().map { it.card }.filter { it.id in eligible },
-        notes
-            .filterNot { it.id in shown }
-            .map { Candidate(it.id, it.pubKey, it.createdAt, it.kind == 30023) },
+        notes.map {
+            Candidate(
+                it.id,
+                it.pubKey,
+                it.createdAt,
+                it.kind == 30023,
+                if (it.sensitive()) "" else it.content.take(8000),
+                if (it.sensitive()) emptyList() else it.values("t"),
+            )
+        },
         authors.toSet(),
         mine,
         public,
         now(),
+        shown,
+        names,
     )
 }
 
@@ -179,8 +203,8 @@ class BuildEdition(private val context: Context, params: WorkerParameters) :
                     setProgress(workDataOf("stage" to "Preparing your reading list…"))
                     val size = prefs.getInt("size", 25)
                     val fresh = relays.buildEvents()
+                    val cards = recommend(store, fresh, authors, size)
                     db.runInTransaction {
-                        val cards = recommend(store, fresh, authors, size)
                         if (cards.isNotEmpty() || (current != 0L && timed != 0L))
                             store.replace(Issue(slot, now(), size), cards)
                         store.prune(now() - prefs.getInt("days", 30) * 86400L)
