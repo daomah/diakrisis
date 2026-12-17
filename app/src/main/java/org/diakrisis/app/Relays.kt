@@ -93,8 +93,12 @@ fun seedFilters(key: String) =
     listOf(3, 10002).map { Filter(authors = listOf(key), kinds = listOf(it), limit = 1) }
 
 // One pool per operation, three parallel subscriptions, 24 total REQs at most.
-class Relays(private val context: Context, private val store: Store, initial: List<Event>? = null) :
-    AutoCloseable {
+class Relays(
+    private val context: Context,
+    private val store: Store,
+    initial: List<Event>? = null,
+    private val report: BuildReport? = null,
+) : AutoCloseable {
     // Only a reading-list build reuses a snapshot. Other operations see live Room updates.
     private val snapshot = initial?.let { events ->
         ConcurrentHashMap(events.associateBy { it.id })
@@ -153,73 +157,95 @@ class Relays(private val context: Context, private val store: Store, initial: Li
         if (closed.compareAndSet(false, true)) release()
     }
 
-    private suspend fun query(urls: List<String>, filters: List<Filter>): List<Event> =
-        request(urls.distinct().filter { available(it) }.take(3).map { it to filters })
+    private suspend fun query(
+        urls: List<String>,
+        filters: List<Filter>,
+        phase: Phase = Phase.Other,
+    ): List<Event> =
+        request(urls.distinct().filter { available(it) }.take(3).map { it to filters }, phase)
 
     private fun available(url: String) = url.isRelay() && url.trimEnd('/') !in blocked
 
-    private suspend fun request(requests: List<Pair<String, List<Filter>>>): List<Event> =
-        coroutineScope {
-            val selected =
-                requests.filter { it.second.isNotEmpty() && available(it.first) }.take(budget)
-            budget -= selected.size
-            selected
-                .map { (url, filters) ->
-                    async(Dispatchers.IO) {
-                        var batch = emptyList<Event>()
-                        try {
-                            connections.withPermit {
+    private suspend fun request(
+        requests: List<Pair<String, List<Filter>>>,
+        phase: Phase = Phase.Other,
+    ): List<Event> = coroutineScope {
+        val selected =
+            requests.filter { it.second.isNotEmpty() && available(it.first) }.take(budget)
+        budget -= selected.size
+        selected
+            .map { (url, filters) ->
+                async(Dispatchers.IO) {
+                    var batch = emptyList<Event>()
+                    val began = android.os.SystemClock.elapsedRealtime()
+                    var status = Outcome.Cancelled
+                    try {
+                        connections.withPermit {
+                            val finished =
                                 withTimeoutOrNull(relayWaitMs) {
-                                    client.fetchAsFlow(url, filters).collect {
-                                        batch = it
-                                    }
+                                    client.fetchAsFlow(url, filters).collect { batch = it }
+                                    true
                                 }
-                            }
-                        } catch (e: Exception) {
-                            currentCoroutineContext().ensureActive()
+                            status =
+                                when {
+                                    !available(url) -> Outcome.AuthRequired
+                                    finished == true -> Outcome.Finished
+                                    else -> Outcome.Timeout
+                                }
                         }
-                        val verified = mutableListOf<Event>()
-                        for (chunk in batch.take(200).chunked(20)) {
-                            ensureActive()
-                            val accepted = chunk.filter { e ->
-                                val existing = snapshot?.get(e.id)
-                                if (existing != null) {
-                                    if (filters.any { it.match(existing) }) verified.add(existing)
-                                    return@filter false
-                                }
-                                e.content.length < 300000 &&
-                                    e.tags.size <= 5000 &&
-                                    e.createdAt <= now() + 300 &&
-                                    filters.any { it.match(e) } &&
-                                    e.valid()
-                            }
-                            if (accepted.isEmpty()) continue
-                            store.cache(
-                                accepted.map {
-                                    Cached(
-                                        it.id,
-                                        it.toJson(),
-                                        url,
-                                        now(),
-                                        it.kind,
-                                        it.pubKey,
-                                        it.createdAt,
-                                        org.json
-                                            .JSONArray(it.tags.map { row -> row.toList() })
-                                            .toString(),
-                                    )
-                                }
-                            )
-                            accepted.forEach { snapshot?.put(it.id, it) }
-                            verified.addAll(accepted)
-                        }
-                        verified
+                    } catch (e: Exception) {
+                        currentCoroutineContext().ensureActive()
+                        status = Outcome.Failed
+                    } finally {
+                        report?.record(
+                            phase,
+                            status,
+                            android.os.SystemClock.elapsedRealtime() - began,
+                            batch.size,
+                        )
                     }
+                    val verified = mutableListOf<Event>()
+                    for (chunk in batch.take(200).chunked(20)) {
+                        ensureActive()
+                        val accepted = chunk.filter { e ->
+                            val existing = snapshot?.get(e.id)
+                            if (existing != null) {
+                                if (filters.any { it.match(existing) }) verified.add(existing)
+                                return@filter false
+                            }
+                            e.content.length < 300000 &&
+                                e.tags.size <= 5000 &&
+                                e.createdAt <= now() + 300 &&
+                                filters.any { it.match(e) } &&
+                                e.valid()
+                        }
+                        if (accepted.isEmpty()) continue
+                        store.cache(
+                            accepted.map {
+                                Cached(
+                                    it.id,
+                                    it.toJson(),
+                                    url,
+                                    now(),
+                                    it.kind,
+                                    it.pubKey,
+                                    it.createdAt,
+                                    org.json
+                                        .JSONArray(it.tags.map { row -> row.toList() })
+                                        .toString(),
+                                )
+                            }
+                        )
+                        accepted.forEach { snapshot?.put(it.id, it) }
+                        verified.addAll(accepted)
+                    }
+                    verified
                 }
-                .awaitAll()
-                .flatten()
-                .latest()
-        }
+            }
+            .awaitAll()
+            .flatten()
+            .latest()
+    }
 
     private suspend fun outbox(authors: List<String>): List<String> {
         if (authors.isEmpty()) return fallback
@@ -228,6 +254,7 @@ class Relays(private val context: Context, private val store: Store, initial: Li
             authors.chunked(80).map {
                 Filter(authors = it, kinds = listOf(10002), limit = it.size)
             },
+            Phase.Directory,
         )
         return routes(authors, buildEvents())
     }
@@ -340,6 +367,7 @@ class Relays(private val context: Context, private val store: Store, initial: Li
                 query(
                     fallback,
                     listOf(Filter(ids = missing, kinds = listOf(1, 30023), limit = missing.size)),
+                    Phase.Quotes,
                 )
         val all = notes + quotes.mapNotNull { cached[it] } + resolved
         val known = cached.values.filter { it.kind == 0 }.map { it.pubKey }.toSet()
@@ -353,6 +381,7 @@ class Relays(private val context: Context, private val store: Store, initial: Li
             query(
                 (routes(people, cached.values.toList()).take(1) + fallback).distinct(),
                 listOf(Filter(authors = people, kinds = listOf(0), limit = people.size)),
+                Phase.Profiles,
             )
     }
 
@@ -393,7 +422,7 @@ class Relays(private val context: Context, private val store: Store, initial: Li
                     needed.chunked(80).map { Filter(authors = it, kinds = listOf(3), limit = 20) }
             destinations.take(if (batches.size == 1) 3 else 2).map { it to filters }
         }
-        request((0..2).flatMap { i -> plans.mapNotNull { it.getOrNull(i) } })
+        request((0..2).flatMap { i -> plans.mapNotNull { it.getOrNull(i) } }, Phase.Posts)
         // Direct follows are enough for a cold start.
         if (!includeGraph) return
         val second = buildEvents().secondDegree(authors)
@@ -408,6 +437,7 @@ class Relays(private val context: Context, private val store: Store, initial: Li
                         limit = 150 / ((curators.size + 79) / 80),
                     )
                 },
+                Phase.Activity,
             )
         // Resolve public references independently of the reader's private scores.
         val ids =
@@ -431,6 +461,7 @@ class Relays(private val context: Context, private val store: Store, initial: Li
             filters +
                 if (ids.isEmpty()) emptyList()
                 else listOf(Filter(ids = ids, kinds = listOf(1, 30023), limit = 80)),
+            Phase.References,
         )
     }
 }

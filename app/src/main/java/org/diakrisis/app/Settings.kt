@@ -131,6 +131,7 @@ fun Settings(
             Heading("Last reading list build")
             Text(p.getString("buildDetails", "").orEmpty())
         }
+        ReportButton(c, building)
         SourceSummary(sources)
         Heading("Import follows")
         Text("Read-only seed. Your local changes remain private.")

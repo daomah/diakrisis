@@ -219,89 +219,105 @@ class BuildEdition(private val context: Context, params: WorkerParameters) :
                     slotForBuild(context.schedule(), ZonedDateTime.now(), current, timed, testList)
                         ?: return@withLock if (timed != 0L) Result.success() else Result.failure()
 
-                val seeds = context.starters().map { it.aTag() }
-                val rows = store.follows()
-                val packs = store.packs()
-                val sources =
-                    if (rows.isNotEmpty()) store.sources(context, rows, packs)
-                    else {
-                        val starters = packs.sortedByDescending { it.address in seeds }.take(3)
-                        Sources(
-                            starters
-                                .map { pack ->
-                                    Source(
-                                        "Starter pack · " +
-                                            pack.title.ifBlank { "Untitled" } +
-                                            " · " +
-                                            pack.pubKey.take(8)
-                                    ) to pack.members().take(30).toSet()
-                                }
-                                .groupBy({ it.first }, { it.second })
-                                .mapValues { it.value.flatten().toSet() }
-                        )
-                    }
-                val authors =
-                    rows.map { it.pubkey }.ifEmpty { sources.members.values.flatten().distinct() }
-                if (authors.isEmpty()) return@withLock Result.failure()
-                val events = store.forRanking(authors, prefs.getInt("sourceOffset", 0))
-                val fetching = elapsedRealtime()
-                setProgress(workDataOf("stage" to "Finding notes and articles…"))
-                Relays(context, store, events).use { relays ->
-                    withTimeoutOrNull(if (current == 0L) 16000L else 30000L) {
-                        relays.fetch(authors, manual = timed == 0L)
-                    }
-                    val ranking = elapsedRealtime()
-                    setProgress(workDataOf("stage" to "Preparing your reading list…"))
-                    val size = prefs.getInt("size", 25)
-                    val fresh = relays.buildEvents()
-                    val cards = recommend(store, fresh, authors, size, sources, testList)
-                    // Test lists share a schedule slot. Give every replacement its own pager and
-                    // timing identity.
-                    val built = maxOf(now(), (previous?.built ?: 0L) + 1)
-                    val replaceList = cards.isNotEmpty() || (current != 0L && timed != 0L)
-                    db.runInTransaction {
-                        if (replaceList) store.replace(Issue(slot, built, size), cards)
-                        store.prune(now() - prefs.getInt("days", 30) * 86400L)
-                    }
-                    if (!replaceList) Result.failure()
-                    else {
-                        val advance = if (authors.size > 720) 720 else 79
-                        prefs.edit {
-                            putInt(
-                                "sourceOffset",
-                                (prefs.getInt("sourceOffset", 0) + advance).mod(authors.size),
+                val report = BuildReport()
+                try {
+                    val seeds = context.starters().map { it.aTag() }
+                    val rows = store.follows()
+                    val packs = store.packs()
+                    val sources =
+                        if (rows.isNotEmpty()) store.sources(context, rows, packs)
+                        else {
+                            val starters = packs.sortedByDescending { it.address in seeds }.take(3)
+                            Sources(
+                                starters
+                                    .map { pack ->
+                                        Source(
+                                            "Starter pack · " +
+                                                pack.title.ifBlank { "Untitled" } +
+                                                " · " +
+                                                pack.pubKey.take(8)
+                                        ) to pack.members().take(30).toSet()
+                                    }
+                                    .groupBy({ it.first }, { it.second })
+                                    .mapValues { it.value.flatten().toSet() }
                             )
                         }
-                        val ready = elapsedRealtime()
-                        if (timed == 0L && !testList) context.plan()
-                        setProgress(
-                            workDataOf(
-                                "ready" to built,
-                                "stage" to "Loading names and quoted notes…",
-                            )
-                        )
-                        withTimeoutOrNull(12000L) {
-                            relays.enrich(store.slots().map { it.card })
-                            prefs.edit { putLong("resolvedBuild", built) }
+                    val authors =
+                        rows
+                            .map { it.pubkey }
+                            .ifEmpty { sources.members.values.flatten().distinct() }
+                    if (authors.isEmpty()) return@withLock Result.failure()
+                    val events = store.forRanking(authors, prefs.getInt("sourceOffset", 0))
+                    report.step(Step.Cache)
+                    val fetching = elapsedRealtime()
+                    setProgress(workDataOf("stage" to "Finding notes and articles…"))
+                    Relays(context, store, events, report).use { relays ->
+                        withTimeoutOrNull(if (current == 0L) 16000L else 30000L) {
+                            relays.fetch(authors, manual = timed == 0L)
                         }
-                        // Keep only the most recent build durations locally. No reading activity.
-                        prefs.edit {
-                            putLong("measuredBuild", built)
-                            putString(
-                                "buildDetails",
-                                buildDetails(
-                                    requested,
-                                    started,
-                                    fetching,
-                                    ranking,
-                                    ready,
-                                    elapsedRealtime(),
-                                    dispatched,
-                                ),
-                            )
+                        report.step(Step.Fetch)
+                        val ranking = elapsedRealtime()
+                        setProgress(workDataOf("stage" to "Preparing your reading list…"))
+                        val size = prefs.getInt("size", 25)
+                        val fresh = relays.buildEvents()
+                        report.step(Step.Preparation)
+                        val cards = recommend(store, fresh, authors, size, sources, testList)
+                        report.step(Step.Ranking)
+                        // Test lists share a schedule slot. Give every replacement its own pager
+                        // and
+                        // timing identity.
+                        val built = maxOf(now(), (previous?.built ?: 0L) + 1)
+                        val replaceList = cards.isNotEmpty() || (current != 0L && timed != 0L)
+                        db.runInTransaction {
+                            if (replaceList) store.replace(Issue(slot, built, size), cards)
+                            report.step(Step.Saving)
+                            store.prune(now() - prefs.getInt("days", 30) * 86400L)
                         }
-                        Result.success()
+                        report.step(Step.Pruning)
+                        if (!replaceList) Result.failure()
+                        else {
+                            val advance = if (authors.size > 720) 720 else 79
+                            prefs.edit {
+                                putInt(
+                                    "sourceOffset",
+                                    (prefs.getInt("sourceOffset", 0) + advance).mod(authors.size),
+                                )
+                            }
+                            val ready = elapsedRealtime()
+                            if (timed == 0L && !testList) context.plan()
+                            setProgress(
+                                workDataOf(
+                                    "ready" to built,
+                                    "stage" to "Loading names and quoted notes…",
+                                )
+                            )
+                            withTimeoutOrNull(12000L) {
+                                relays.enrich(store.slots().map { it.card })
+                                prefs.edit { putLong("resolvedBuild", built) }
+                            }
+                            report.step(Step.Enrichment)
+                            // Keep only the most recent build durations locally. No reading
+                            // activity.
+                            prefs.edit {
+                                putLong("measuredBuild", built)
+                                putString(
+                                    "buildDetails",
+                                    buildDetails(
+                                        requested,
+                                        started,
+                                        fetching,
+                                        ranking,
+                                        ready,
+                                        elapsedRealtime(),
+                                        dispatched,
+                                    ),
+                                )
+                            }
+                            Result.success()
+                        }
                     }
+                } finally {
+                    prefs.edit { putString("localReport", report.render()) }
                 }
             }
         }
