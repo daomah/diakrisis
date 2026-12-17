@@ -180,11 +180,37 @@ fun recommend(
 fun Context.schedule() =
     Schedule(prefs().getString("times", "07:00,19:00")!!.split(",").map(LocalTime::parse))
 
-fun Context.plan(slot: Long = schedule().next(ZonedDateTime.now())) {
+fun Schedule.latest(clock: ZonedDateTime): Long =
+    (0L..1)
+        .flatMap { day ->
+            times.map { clock.toLocalDate().minusDays(day).atTime(it).atZone(clock.zone) }
+        }
+        .filter { it <= clock }
+        .max()
+        .toEpochSecond()
+
+// The saved list, not the last enqueued request, proves that a slot was consumed.
+fun Schedule.pending(current: Long, clock: ZonedDateTime, changed: Long = 0): Long? {
+    if (current == 0L) return null
+    val last = latest(clock)
+    return if (last > maxOf(current, changed)) last
+    else next(Instant.ofEpochSecond(maxOf(current, clock.toEpochSecond())).atZone(clock.zone))
+}
+
+// Older workers could commit a scheduled list without a single card.
+fun effectiveSlot(current: Long, empty: Boolean) =
+    if (empty && current > 1) current - 1 else current
+
+fun Context.pendingSlot(current: Long, clock: ZonedDateTime = ZonedDateTime.now()) =
+    schedule().pending(current, clock, prefs().getLong("scheduleChanged", 0))
+
+fun Context.plan(slot: Long, wake: Boolean = false) {
+    val due = slot <= now()
     val request =
         OneTimeWorkRequestBuilder<BuildEdition>()
             .setInitialDelay((slot - now()).coerceAtLeast(0), TimeUnit.SECONDS)
             .setInputData(workDataOf("slot" to slot))
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 5, TimeUnit.MINUTES)
             .setConstraints(
                 Constraints.Builder()
                     .setRequiredNetworkType(NetworkType.CONNECTED)
@@ -192,17 +218,23 @@ fun Context.plan(slot: Long = schedule().next(ZonedDateTime.now())) {
                     .build()
             )
             .build()
-    WorkManager.getInstance(this)
-        .enqueueUniqueWork("scheduled-$slot", ExistingWorkPolicy.KEEP, request)
+    val manager = WorkManager.getInstance(this)
+    val name = "scheduled-$slot"
+    val delayed =
+        wake &&
+            due &&
+            manager.getWorkInfosForUniqueWork(name).get().any {
+                it.state == WorkInfo.State.ENQUEUED &&
+                    it.runAttemptCount == 0 &&
+                    it.initialDelayMillis > 0
+            }
     prefs().edit { putLong("planned", slot) }
+    manager.enqueueUniqueWork(
+        name,
+        if (delayed) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP,
+        request,
+    )
 }
-
-fun recoverySlot(planned: Long, current: Long, now: Long, next: Long): Long? =
-    when {
-        current == 0L -> null
-        planned > current && planned <= now -> planned
-        else -> next
-    }
 
 internal val alphaTesting
     get() = BuildConfig.DEBUG && BuildConfig.VERSION_NAME.contains("-alpha.")
@@ -213,26 +245,26 @@ fun slotForBuild(
     current: Long,
     timed: Long,
     testList: Boolean = false,
+    changed: Long = 0L,
 ): Long? =
     when {
         testList -> current.takeIf { alphaTesting && timed == 0L && it != 0L }
         timed != 0L -> timed.takeIf { it > current }
         current == 0L -> clock.toEpochSecond()
-        else -> schedule.early(clock, current)
+        current > clock.toEpochSecond() -> null
+        else -> schedule.pending(current, clock, changed)
     }
 
 suspend fun Context.reconcile() =
     withContext(Dispatchers.IO) {
         BuildEdition.lock.withLock {
             val time = ZonedDateTime.now()
-            val current = Library.open(this@reconcile).store().current()?.scheduled ?: 0L
-            recoverySlot(
-                    prefs().getLong("planned", 0),
-                    current,
-                    time.toEpochSecond(),
-                    schedule().next(time),
-                )
-                ?.let { plan(it) }
+            val store = Library.open(this@reconcile).store()
+            val current = effectiveSlot(store.current()?.scheduled ?: 0L, store.cardCount() == 0)
+            val pending = pendingSlot(current, time) ?: return@withLock
+            val failed = prefs().getLong("failedSlot", 0)
+            val slot = if (pending == failed) schedule().next(time) else pending
+            plan(slot, wake = true)
         }
     }
 
@@ -244,12 +276,17 @@ private fun Context.batteryReady(): Boolean {
 
 // Before Android 12 expedited workers require a foreground service and notification.
 // WorkManager disallows a battery constraint on expedited work, so check again on entry.
-internal fun manualWork(priority: Boolean, testList: Boolean = false): OneTimeWorkRequest =
+internal fun manualWork(
+    priority: Boolean,
+    testList: Boolean = false,
+    expected: Long = -1L,
+): OneTimeWorkRequest =
     OneTimeWorkRequestBuilder<BuildEdition>()
         .addTag("manual")
         .setInputData(
             workDataOf(
                 "requestedAt" to elapsedRealtime(),
+                "expected" to expected,
                 "priority" to priority,
                 "testList" to testList,
             )
@@ -260,8 +297,9 @@ internal fun manualWork(priority: Boolean, testList: Boolean = false): OneTimeWo
         }
         .build()
 
-fun Context.requestEdition(testList: Boolean = false): java.util.UUID {
-    val work = manualWork(android.os.Build.VERSION.SDK_INT >= 31 && batteryReady(), testList)
+fun Context.requestEdition(testList: Boolean = false, expected: Long = -1L): java.util.UUID {
+    val work =
+        manualWork(android.os.Build.VERSION.SDK_INT >= 31 && batteryReady(), testList, expected)
     WorkManager.getInstance(this)
         .enqueueUniqueWork("requested", ExistingWorkPolicy.KEEP, work)
         .result
@@ -292,12 +330,46 @@ class BuildEdition(private val context: Context, params: WorkerParameters) :
                 val previous = store.current()
                 val current = previous?.scheduled ?: 0
                 val testList = inputData.getBoolean("testList", false)
-                if (timed != 0L) context.plan()
+                val clock = ZonedDateTime.now()
+                val effective =
+                    if (testList) current else effectiveSlot(current, store.cardCount() == 0)
+                val pending = context.pendingSlot(effective, clock)
+                if (timed != 0L && (pending == null || pending > clock.toEpochSecond())) {
+                    pending?.let { context.plan(it) }
+                    return@withLock Result.success()
+                }
+                val expected = inputData.getLong("expected", -1L)
+                if (timed == 0L && expected >= 0 && current != expected)
+                    return@withLock Result.success()
                 val slot =
-                    slotForBuild(context.schedule(), ZonedDateTime.now(), current, timed, testList)
-                        ?: return@withLock if (timed != 0L) Result.success() else Result.failure()
+                    slotForBuild(
+                        context.schedule(),
+                        clock,
+                        effective,
+                        if (timed == 0L) 0L else pending ?: timed,
+                        testList,
+                        prefs.getLong("scheduleChanged", 0),
+                    ) ?: return@withLock if (timed != 0L) Result.success() else Result.failure()
 
                 val report = BuildReport()
+                report.buildType(testList, timed != 0L, runAttemptCount)
+                var committed = false
+                fun unsuccessful(reason: String): Result {
+                    report.failed(reason)
+                    if (timed == 0L) return Result.failure()
+                    val retry = runAttemptCount < 2 && reason != "No active sources"
+                    prefs.edit {
+                        putLong("lastScheduled", slot)
+                        putString(
+                            "lastOutcome",
+                            reason + if (retry) " · Retry queued" else " · Previous list kept",
+                        )
+                        if (!retry) putLong("failedSlot", slot)
+                    }
+                    if (retry) return Result.retry()
+                    context.plan(context.schedule().next(ZonedDateTime.now()))
+                    return Result.failure()
+                }
                 report.queued(requested, dispatched, started)
                 try {
                     val seeds = context.starters().map { it.aTag() }
@@ -331,7 +403,8 @@ class BuildEdition(private val context: Context, params: WorkerParameters) :
                     val authors =
                         if (rows.isEmpty()) active.toList()
                         else rows.map { it.pubkey }.filter { it in active }
-                    if (authors.isEmpty() && trusted.isEmpty()) return@withLock Result.failure()
+                    if (authors.isEmpty() && trusted.isEmpty())
+                        return@withLock unsuccessful("No active sources")
                     val offsetKey = if (testList) "testOffset" else "sourceOffset"
                     val offset = prefs.getInt(offsetKey, 0)
                     val resetAt = prefs.getLong("resetAt", 0)
@@ -369,7 +442,7 @@ class BuildEdition(private val context: Context, params: WorkerParameters) :
                         report.step(Step.Ranking)
                         // Give each test list its own pager and timing identity.
                         val built = maxOf(now(), (previous?.built ?: 0L) + 1)
-                        val replaceList = cards.isNotEmpty() || (current != 0L && timed != 0L)
+                        val replaceList = cards.isNotEmpty()
                         db.runInTransaction {
                             if (replaceList)
                                 store.replace(Issue(slot, built, size, testList = testList), cards)
@@ -377,8 +450,22 @@ class BuildEdition(private val context: Context, params: WorkerParameters) :
                             store.prune(now() - prefs.getInt("days", 30) * 86400L)
                         }
                         report.step(Step.Pruning)
-                        if (!replaceList) Result.failure()
+                        if (!replaceList) unsuccessful("No eligible cards")
                         else {
+                            committed = true
+                            if (!testList) {
+                                prefs.edit {
+                                    remove("failedSlot")
+                                    if (
+                                        timed != 0L ||
+                                            slot <= clock.toEpochSecond() && current != 0L
+                                    ) {
+                                        putLong("lastScheduled", slot)
+                                        putString("lastOutcome", "Ready · ${cards.size} cards")
+                                    }
+                                }
+                                context.pendingSlot(slot)?.let { context.plan(it) }
+                            }
                             val advance = if (authors.size > 720) 720 else 79
                             prefs.edit {
                                 putInt(
@@ -390,7 +477,6 @@ class BuildEdition(private val context: Context, params: WorkerParameters) :
                             report.ready(
                                 ready - (if (requested in 0..dispatched) requested else started)
                             )
-                            if (timed == 0L && !testList) context.plan()
                             setProgress(
                                 workDataOf(
                                     "ready" to built,
@@ -422,6 +508,9 @@ class BuildEdition(private val context: Context, params: WorkerParameters) :
                             Result.success()
                         }
                     }
+                } catch (e: Exception) {
+                    currentCoroutineContext().ensureActive()
+                    if (committed) Result.success() else unsuccessful("Build failed")
                 } finally {
                     prefs.edit { putString("localReport", report.render()) }
                 }

@@ -18,6 +18,7 @@ import androidx.compose.ui.*
 import androidx.compose.ui.text.font.*
 import androidx.compose.ui.unit.*
 import androidx.core.content.edit
+import androidx.lifecycle.lifecycleScope
 import androidx.work.WorkManager
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip19Bech32.entities.*
@@ -27,6 +28,11 @@ import kotlinx.coroutines.flow.first
 
 class MainActivity : ComponentActivity() {
     private val model: ReadingModel by viewModels()
+
+    override fun onResume() {
+        super.onResume()
+        lifecycleScope.launch { applicationContext.reconcile() }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -234,7 +240,10 @@ fun App(c: Context, model: ReadingModel) {
         scope.launch {
             try {
                 val manager = WorkManager.getInstance(c)
-                val requested = withContext(Dispatchers.IO) { c.requestEdition(testList) }
+                val requested =
+                    withContext(Dispatchers.IO) {
+                        c.requestEdition(testList, state?.issue?.scheduled ?: 0L)
+                    }
                 // KEEP may have retained an already running build after a rotation.
                 val rows =
                     manager.getWorkInfosForUniqueWorkFlow("requested").first { it.isNotEmpty() }
@@ -260,7 +269,6 @@ fun App(c: Context, model: ReadingModel) {
             }
         }
     }
-    LaunchedEffect(Unit) { c.reconcile() }
     LaunchedEffect(Unit) {
         refresh()
         if (model.shelf?.issue == null && model.shelf?.packs?.isEmpty() == true) discover()
@@ -285,7 +293,12 @@ fun App(c: Context, model: ReadingModel) {
         var hadActive = false
         WorkManager.getInstance(c).getWorkInfosByTagFlow(BuildEdition::class.java.name).collect {
             jobs ->
-            val active = jobs.firstOrNull { "manual" in it.tags && !it.state.isFinished }
+            val active =
+                jobs.firstOrNull { "manual" in it.tags && !it.state.isFinished }
+                    ?: jobs.firstOrNull {
+                        it.state == androidx.work.WorkInfo.State.RUNNING &&
+                            it.progress.getLong("ready", 0) == 0L
+                    }
             running = active != null
             stage =
                 active?.progress?.getString("stage")
@@ -434,6 +447,7 @@ fun App(c: Context, model: ReadingModel) {
                                 },
                                 other = { value, mode -> seed(value, mode = mode) },
                                 trusted = shelf.actions.trusted(),
+                                emptyListIssue = shelf.cards.isEmpty(),
                                 changing = busy > 0 || importing,
                                 manage = { source, operation ->
                                     runTask(true) {

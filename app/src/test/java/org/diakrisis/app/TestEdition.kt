@@ -225,9 +225,8 @@ class TestEdition {
         assertEquals(next, slotForBuild(Schedule(), clock, now - 1, 0))
         assertNull(slotForBuild(Schedule(), clock, next, 0))
         assertNull(slotForBuild(Schedule(), clock.plusHours(10), next, next))
-        assertEquals(now - 5, recoverySlot(now - 5, now - 100, now, next))
-        assertEquals(next, recoverySlot(now + 1, now - 1, now, next))
-        assertNull(recoverySlot(0, 0, now, next))
+        assertEquals(next, Schedule().pending(now - 1, clock))
+        assertNull(Schedule().pending(0, clock))
     }
 
     @Test
@@ -379,5 +378,34 @@ class TestEdition {
         assertFalse(cards.first().why.contains("Bob's pack"))
         assertTrue(cards.last().why.contains("Bob's pack"))
         assertTrue(cards.last().why.contains("#2 of 2"))
+    }
+
+    @Test
+    fun overdueMorningIsRecoveredWithoutUsingEvening() {
+        val clock = ZonedDateTime.parse("2026-12-18T08:30:00Z")
+        val schedule = Schedule()
+        val morning = clock.withHour(7).withMinute(0).toEpochSecond()
+        val evening = morning + 43200
+        val last = morning - 43200
+        assertEquals(morning, schedule.pending(last, clock))
+        assertEquals(morning, slotForBuild(schedule, clock, last, 0))
+        assertEquals(last, slotForBuild(schedule, clock, last, 0, true))
+        assertEquals(evening, schedule.pending(morning, clock))
+        assertEquals(morning, schedule.pending(effectiveSlot(morning, true), clock))
+        assertEquals(evening, schedule.pending(last, clock, morning + 1))
+        assertEquals(morning, schedule.pending(last - 7 * 86400, clock))
+        assertEquals(evening, schedule.pending(last, clock.withHour(20)))
+    }
+
+    @Test
+    fun earlyBuildConsumesOnlyTheNextTimeAcrossDst() {
+        val night = ZonedDateTime.parse("2026-03-28T22:00:00+01:00[Europe/Paris]")
+        val clock = night.plusDays(1).withHour(7)
+        val morning = clock.toEpochSecond()
+        val previous = night.withHour(19).toEpochSecond()
+        assertEquals(morning, slotForBuild(Schedule(), night, previous, 0))
+        assertEquals(morning, Schedule().pending(previous, clock))
+        assertNull(slotForBuild(Schedule(), night, morning, 0))
+        assertEquals(clock.withHour(19).toEpochSecond(), Schedule().pending(morning, night))
     }
 }

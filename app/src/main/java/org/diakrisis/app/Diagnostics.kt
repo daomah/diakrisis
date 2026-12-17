@@ -50,6 +50,20 @@ class BuildReport {
     private val steps = mutableListOf<String>()
     private val requests = mutableListOf<String>()
 
+    fun buildType(test: Boolean, scheduled: Boolean, attempt: Int) {
+        val kind =
+            when {
+                test -> "Test"
+                scheduled -> "Scheduled"
+                else -> "Manual"
+            }
+        steps.add("$kind build · Attempt ${attempt+1}")
+    }
+
+    fun failed(reason: String) {
+        steps.add("List unchanged · $reason")
+    }
+
     fun queued(requested: Long, dispatched: Long, started: Long) {
         if (requested in 0..dispatched) steps.add("Start delay · ${dispatched-requested} ms")
         steps.add("Build lock · ${started-dispatched} ms")

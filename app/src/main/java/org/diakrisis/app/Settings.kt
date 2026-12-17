@@ -33,6 +33,7 @@ fun Settings(
     manage: (Source, SourceOperation) -> Unit = { _, _ -> },
     other: (String, ImportMode) -> Unit = { _, _ -> },
     trusted: Set<String> = emptySet(),
+    emptyListIssue: Boolean = false,
 ) {
 
     val p = c.prefs()
@@ -102,9 +103,13 @@ fun Settings(
                 }
                 Section.Schedule -> {
                     if (current != null) {
-                        Text("Building early uses your next scheduled reading list.")
+                        val due = ScheduleStatus(c, issue, emptyListIssue)
+                        if (!due) Text("Building early uses your next scheduled reading list.")
                         Button(build, enabled = !building && current <= now()) {
-                            Text("Build next reading list early")
+                            Text(
+                                if (due) "Build overdue reading list"
+                                else "Build next reading list early"
+                            )
                         }
                         if (alphaTesting) {
                             OutlinedButton(testBuild, enabled = !building) {
@@ -117,7 +122,7 @@ fun Settings(
                         }
                     }
 
-                    ScheduleForm(c, issue != null)
+                    ScheduleForm(c, current)
                 }
                 Section.Sources -> {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -232,7 +237,7 @@ private fun MenuRow(section: Section, summary: String, open: (Section) -> Unit) 
 }
 
 @Composable
-private fun ScheduleForm(c: Context, started: Boolean) {
+private fun ScheduleForm(c: Context, current: Long?) {
     val p = c.prefs()
     var size by rememberSaveable { mutableStateOf(p.getInt("size", 25).toString()) }
     var times by rememberSaveable { mutableStateOf(p.getString("times", "07:00,19:00")!!) }
@@ -274,11 +279,16 @@ private fun ScheduleForm(c: Context, started: Boolean) {
         if (count == null || count <= 0 || schedule == null)
             message = "Enter a positive card count and times in HH:mm format."
         else {
+            val changed = schedule != p.getString("times", "07:00,19:00")
             p.edit {
+                if (changed) {
+                    putLong("scheduleChanged", now())
+                    remove("failedSlot")
+                }
                 putInt("size", count)
                 putString("times", schedule)
             }
-            if (started) c.plan()
+            if (current != null && changed) c.pendingSlot(current)?.let { c.plan(it) }
             times = schedule
             message = "Schedule saved"
         }
@@ -464,4 +474,52 @@ private fun SourceSummary(
             dismissButton = { TextButton({ confirm = null }) { Text("Cancel") } },
         )
     }
+}
+
+fun localStamp(seconds: Long): String =
+    Instant.ofEpochSecond(seconds)
+        .atZone(ZoneId.systemDefault())
+        .format(DateTimeFormatter.ofPattern("MMM d, HH:mm"))
+
+@Composable
+private fun ScheduleStatus(c: Context, issue: Issue, emptyListIssue: Boolean): Boolean {
+    val prefs = c.prefs()
+    var revision by remember { mutableIntStateOf(0) }
+    DisposableEffect(prefs) {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> revision++ }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    val clock by
+        produceState(ZonedDateTime.now(), revision) {
+            while (true) {
+                value = ZonedDateTime.now()
+                kotlinx.coroutines.delay(30000)
+            }
+        }
+    val now = clock.toEpochSecond()
+    val pending =
+        c.pendingSlot(effectiveSlot(issue.scheduled, emptyListIssue), clock) ?: return false
+    val due = pending <= now
+    Text("Current ${if(issue.testList) "test list" else "list"} built · ${localStamp(issue.built)}")
+    if (issue.scheduled > issue.built)
+        Text("Built early for ${localStamp(issue.scheduled)}. That slot is already used.")
+    else if (issue.testList)
+        Text("The test list kept the previous slot · ${localStamp(issue.scheduled)}")
+    else if (emptyListIssue) Text("This list has no cards. Its scheduled slot can be retried.")
+    if (due) {
+        Text("Due · ${localStamp(pending)}")
+        if (prefs.getLong("failedSlot", 0) != pending)
+            Text(
+                "Waiting for Android, a connection and sufficient battery. You can build the due list without using the next slot."
+            )
+    }
+    Text("Next scheduled · ${localStamp(if(due) c.schedule().next(clock) else pending)}")
+    val last = prefs.getLong("lastScheduled", 0)
+    if (last > 0)
+        Text(
+            "Last scheduled attempt · ${localStamp(last)}\n" +
+                prefs.getString("lastOutcome", "").orEmpty()
+        )
+    return due
 }
