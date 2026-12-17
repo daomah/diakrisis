@@ -15,7 +15,7 @@ Read this entire handoff before writing code. Diakrisis (formerly Lurkstr) is an
 9. No signing or publishing in v1. Never transmit private actions. No NIP-42 AUTH.
 10. No hooks to pull people back, including streaks, badges, missed-content prompts or red dots.
 
-Stop and ask the maintainer about any conflict, anything touching these rules, any network write for any reason, changes to edition or recommender defaults, or dependencies beyond Quartz, AndroidX, Compose, Room, WorkManager and test libraries. CommonMark Java 0.33.0 is approved for native Compose rendering. Commits and pushes to this repository are pre-approved.
+Stop and ask the maintainer about any conflict, anything touching these rules, any network write for any reason, changes to edition or recommender defaults, or dependencies beyond Quartz, AndroidX, Compose, Room, WorkManager and test libraries. OkHttp 5.5.1 is approved as a direct pin of Quartz’s client. CommonMark Java 0.33.0 is approved for native Compose rendering. Commits and pushes to this repository are pre-approved.
 
 ## Git identity
 

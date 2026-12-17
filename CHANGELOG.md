@@ -1,5 +1,12 @@
 # Android test builds
 
+## Alpha 7
+
+- Index cached events and migrate in place, including direct upgrades from Alpha 5.
+- Keep screen state across configuration changes. Library changes update through Room flows.
+- Share the relay pool across concurrent requests and disconnect when idle. Reuse cached follow lists for a day.
+- Pin OkHttp 5.5.1 and verify Gradle dependency checksums.
+
 ## Alpha 6
 
 - Prevent repeated cards across reading lists during the configured retention window. Only the current reading list is available to seed history on upgrade.

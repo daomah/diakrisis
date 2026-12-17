@@ -21,8 +21,10 @@ Reading from the network still reveals information. Relays can observe your IP a
 ## Development
 
 Use JDK 21, Android SDK Platform 37.0 and Build Tools 37.0.0. Set `ANDROID_HOME` to your SDK root. Minimum supported Android version is API 26.
+nSet `KTFMT_JAR` to the ktfmt 0.64 standalone jar. Run the tests online once to cache Robolectric’s API 35 Android jar and Gradle dependencies. For subsequent runs use `./gradlew --offline testDebugUnitTest` with the same caches. Review changes to the verification metadata before accepting dependency upgrades.
 
 ```sh
+java -jar "$KTFMT_JAR" --kotlinlang-style --dry-run --set-exit-if-changed $(find app/src -name "*.kt")
 ./gradlew testDebugUnitTest lintDebug assembleDebug
 ./gradlew clean assembleRelease
 sha256sum app/build/outputs/apk/release/app-release-unsigned.apk
