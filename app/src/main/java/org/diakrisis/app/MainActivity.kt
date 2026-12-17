@@ -242,6 +242,7 @@ fun App(c: Context) {
             }
         }
     }
+    LaunchedEffect(Unit) { c.reconcile() }
     LaunchedEffect(Unit) {
         refresh()
         if (state?.issue == null && state?.packs?.isEmpty() == true) discover()

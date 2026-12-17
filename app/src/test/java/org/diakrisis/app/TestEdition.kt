@@ -212,4 +212,17 @@ class TestEdition {
         assertTrue(result.contains("Names and quotes afterward · 2.5 s"))
         assertFalse(buildDetails(-1, 3000, 3500, 6000, 7000, 9500).contains("Waiting"))
     }
+
+    @Test
+    fun reconcileAndSkipConsumedSlot() {
+        val clock = ZonedDateTime.parse("2026-01-01T10:00:00Z")
+        val now = clock.toEpochSecond()
+        val next = Schedule().next(clock)
+        assertEquals(next, slotForBuild(Schedule(), clock, now - 1, 0))
+        assertNull(slotForBuild(Schedule(), clock, next, 0))
+        assertNull(slotForBuild(Schedule(), clock.plusHours(10), next, next))
+        assertEquals(now - 5, recoverySlot(now - 5, now - 100, now, next))
+        assertEquals(next, recoverySlot(now + 1, now - 1, now, next))
+        assertNull(recoverySlot(0, 0, now, next))
+    }
 }

@@ -70,11 +70,10 @@ fun recommend(db: Store, events: List<Event>, authors: List<String>, size: Int):
 fun Context.schedule() =
     Schedule(prefs().getString("times", "07:00,19:00")!!.split(",").map(LocalTime::parse))
 
-fun Context.plan() {
-    val slot = schedule().next(ZonedDateTime.now())
+fun Context.plan(slot: Long = schedule().next(ZonedDateTime.now())) {
     val request =
         OneTimeWorkRequestBuilder<BuildEdition>()
-            .setInitialDelay((slot - now()).coerceAtLeast(1), TimeUnit.SECONDS)
+            .setInitialDelay((slot - now()).coerceAtLeast(0), TimeUnit.SECONDS)
             .setInputData(workDataOf("slot" to slot))
             .setConstraints(
                 Constraints.Builder()
@@ -87,6 +86,35 @@ fun Context.plan() {
         .enqueueUniqueWork("scheduled-$slot", ExistingWorkPolicy.KEEP, request)
     prefs().edit { putLong("planned", slot) }
 }
+
+fun recoverySlot(planned: Long, current: Long, now: Long, next: Long): Long? =
+    when {
+        current == 0L -> null
+        planned > current && planned <= now -> planned
+        else -> next
+    }
+
+fun slotForBuild(schedule: Schedule, clock: ZonedDateTime, current: Long, timed: Long): Long? =
+    when {
+        timed != 0L -> timed.takeIf { it > current }
+        current == 0L -> clock.toEpochSecond()
+        else -> schedule.early(clock, current)
+    }
+
+suspend fun Context.reconcile() =
+    withContext(Dispatchers.IO) {
+        BuildEdition.lock.withLock {
+            val time = ZonedDateTime.now()
+            val current = Library.open(this@reconcile).store().current()?.scheduled ?: 0L
+            recoverySlot(
+                    prefs().getLong("planned", 0),
+                    current,
+                    time.toEpochSecond(),
+                    schedule().next(time),
+                )
+                ?.let { plan(it) }
+        }
+    }
 
 fun Context.requestEdition(): java.util.UUID {
     val work =
@@ -105,7 +133,7 @@ fun Context.requestEdition(): java.util.UUID {
 class BuildEdition(private val context: Context, params: WorkerParameters) :
     CoroutineWorker(context, params) {
     companion object {
-        private val lock = Mutex()
+        internal val lock = Mutex()
     }
 
     override suspend fun doWork(): Result =
@@ -120,16 +148,10 @@ class BuildEdition(private val context: Context, params: WorkerParameters) :
                 val db = Library.open(context)
                 val store = db.store()
                 val current = store.current()?.scheduled ?: 0
-                val slot =
-                    when {
-                        timed != 0L -> timed
-                        current == 0L -> now()
-                        else ->
-                            context.schedule().early(ZonedDateTime.now(), current)
-                                ?: return@withLock Result.failure()
-                    }
                 if (timed != 0L) context.plan()
-                if (slot <= current) return@withLock Result.success()
+                val slot =
+                    slotForBuild(context.schedule(), ZonedDateTime.now(), current, timed)
+                        ?: return@withLock if (timed != 0L) Result.success() else Result.failure()
                 val events = store.read()
                 val seeds = context.starters().map { it.aTag() }
                 val authors =
