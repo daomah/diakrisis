@@ -1,5 +1,12 @@
 # Android test builds
 
+## Alpha 13
+
+- Choose active follow sources, refresh or remove a confirmed import and reset taste signals reversibly.
+- Keep test lists out of regular presentation history and give them a separate rotation. Restrict recency ranks to alpha builds.
+- Review, copy or delete a local diagnostic report with request outcomes and separate preparation, ranking, write and cleanup timings.
+- Reuse recent relay lists, overlap independent relay work and bound cached public activity to the latest 1,500 events from the last 30 days.
+
 ## Alpha 12
 
 - Restore Alpha 10’s Settings layout. After the first reading list, “Build fresh test list” appears under Reading schedule, below the early build button.

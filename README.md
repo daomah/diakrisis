@@ -4,7 +4,7 @@ Diakrisis is an Android Nostr reader for people who contribute by choosing what 
 
 Each reading list has a last page. Turn through one card at a time, highlight a passage or save an article for later. At the end, “You're caught up” shows what you kept. By default you get up to 25 cards at 07:00 and 19:00 local time. Android may delay background work to conserve battery or wait for a connection. Building early uses the next slot.
 
-In alpha debug builds, once you have a reading list, Settings → Build fresh test list lets you run another discovery test even after building early. Each successful test replaces the current list, skips unread carryovers and leaves your scheduled slots alone. Test cards count towards the usual repeat protection. If no fresh cards are available, your current list stays in place. Private actions stay in Library.
+In alpha debug builds, once you have a reading list, Settings → Build fresh test list lets you run another discovery test even after building early. Each successful test replaces the current list, skips unread carryovers and leaves your scheduled slots alone. Starting in Alpha 13, test lists have their own author rotation and never enter normal presentation history. Repeated tests can surface the same post. Test actions still contribute to taste. Earlier builds combined regular and test history, so old entries expire together. If no fresh cards are available, your current list stays in place. Private actions stay in Library.
 
 New reading lists skip replies. If you saved a reply or have one in an older reading list, tap “Show conversation” to read the thread opener and parent when available. Missing context is requested from fallback relays when you tap.
 
@@ -12,15 +12,25 @@ Start with a follow pack and no account. A public identity can optionally seed y
 
 Reading holds your current reading list. Library keeps your private actions. Later is a reading queue, and Lists holds the collections you name. Select text in an article to highlight it.
 
-Each build requests fresh posts for up to 720 follows, rotating through larger lists. Relay availability and time limits affect what arrives. The reader ranks available posts locally. Alpha 8 uses your private actions to find authors and topics you care about and curators who share your interests. It favors articles and original commentary and gives similar posts less space. One author can appear several times. Tap “Why this is here” for details.
+Each build requests fresh posts for up to 720 follows, rotating through larger lists. Relay availability and time limits affect what arrives. The reader ranks available posts locally. Diakrisis uses your private actions to find authors and topics you care about and curators who share your interests. It favors articles and original commentary and gives similar posts less space. One author can appear several times. Tap “Why this is here” for details.
 
 ## Where a recommendation came from
 
 Settings → Follow sources shows imported public keys, NIP-05 labels, packs and counts. Library → Follows filters people by source. A person can belong to several groups and counts once in your total. An import records a snapshot. Reimporting adds missing follows, including people you may have unfollowed locally. It leaves other follows in place.
 
+For a baseline, choose **Use only** on your own confirmed import in Settings. This disables other direct sources for new picks. Someone in a disabled group can still appear via an enabled group, a curator or a normal unread carryover. Use **Reset taste history** for a fresh start without deleting anything. Only later actions influence recommendations until you choose **Use all actions again**.
+
+Refresh updates a confirmed public list by key. Remove detaches the list. Both preserve follows shared with other confirmed sources and people you followed individually. Refresh can add someone back after a local unfollow. Neither operation updates a public list.
+
 Versions through Alpha 8 discarded the importing account. Where possible, the app compares older follows with verified public lists already on this device. A cached match is only a clue. Those people remain in the unknown group until you import a matching source.
 
-On new cards, “Why this is here” shows the source and applicable ranking factors at selection time. The recency number compares publication times within the eligible posts available for that build. Two posts with the same timestamp share a rank. Carried cards retain the original explanation.
+On new cards, “Why this is here” shows the source and applicable ranking factors at selection time. The alpha-only recency number compares publication times within the eligible posts available for that build. Two posts with the same timestamp share a rank. Carried cards retain the original explanation.
+
+## Troubleshooting
+
+After a build finishes, open Settings → Review build report. The latest local report lists the app version, stage durations and up to 24 relay requests by purpose, outcome, elapsed time and event count. Request durations can overlap and include waiting for a connection. Finished means the Quartz flow closed, which can include a relay closing a subscription. Counts are before signature filtering.
+
+Review the report before copying it. The app never uploads it. Copy report uses the system clipboard, which may sync across devices. Delete removes the local report, leaving clipboard copies and the timing summary alone. The report excludes keys, URLs, filter contents, posts and private actions.
 
 ## Privacy
 

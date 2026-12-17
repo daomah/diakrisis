@@ -1,8 +1,13 @@
 # Diakrisis project agenda
 
+## Open product question
+
+- [ ] Decide whether adding another public identity should import its follows, use its public curation as a taste signal, or offer a choice. Test the personal baseline first.
+
 ## Reading list performance
 
-- [ ] Measure event preparation, ranking, database writes and cache pruning separately in local build diagnostics. Compare the first build after launch with consecutive builds using the same follow set.
+- [x] Measure event preparation, ranking, database writes and cache pruning separately in local build diagnostics.
+- [ ] Target a first list in under ten seconds. Compare the first build after launch with consecutive builds using the same follow set.
 - [ ] Investigate how to reduce relay wait time while retaining coverage across authors and curators. Check discovery quality alongside build duration.
 
 ## Project presentation
