@@ -1,5 +1,10 @@
 # Android test builds
 
+## Alpha 12
+
+- Restore Alpha 10’s Settings layout. After the first reading list, “Build fresh test list” appears under Reading schedule, below the early build button.
+- Use a higher Android version code so Alpha 11 testers can update in place.
+
 ## Alpha 11
 
 - Show the installed alpha version and “Build fresh test list” at the top of Settings, including before the first reading list exists.
