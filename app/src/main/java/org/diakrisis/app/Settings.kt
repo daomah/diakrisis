@@ -103,7 +103,7 @@ fun Settings(
                 }
                 Section.Schedule -> {
                     if (current != null) {
-                        val due = ScheduleStatus(c, issue, emptyListIssue)
+                        val due = scheduleStatus(c, issue, emptyListIssue)
                         if (!due) Text("Building early uses your next scheduled reading list.")
                         Button(build, enabled = !building && current <= now()) {
                             Text(
@@ -482,7 +482,7 @@ fun localStamp(seconds: Long): String =
         .format(DateTimeFormatter.ofPattern("MMM d, HH:mm"))
 
 @Composable
-private fun ScheduleStatus(c: Context, issue: Issue, emptyListIssue: Boolean): Boolean {
+private fun scheduleStatus(c: Context, issue: Issue, emptyListIssue: Boolean): Boolean {
     val prefs = c.prefs()
     var revision by remember { mutableIntStateOf(0) }
     DisposableEffect(prefs) {
