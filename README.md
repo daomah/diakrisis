@@ -10,18 +10,21 @@ Start with a follow pack and no account. A public identity can optionally seed y
 
 Reading holds your current reading list. Library keeps your private actions. Later is a reading queue, and Lists holds the collections you name. Select text in an article to highlight it.
 
-Each build requests fresh posts for up to 720 follows, rotating through larger lists. Relay availability and time limits affect what arrives. The reader ranks available posts locally.
+Each build requests fresh posts for up to 720 follows, rotating through larger lists. Relay availability and time limits affect what arrives. The reader ranks available posts locally. Alpha 8 uses your private actions to find authors and topics you care about and curators who share your interests. It favors articles and original commentary and gives similar posts less space. One author can appear several times. Tap “Why this is here” for details.
 
 ## Privacy
 
 Local actions live in the app's Room database. They are excluded from Android backup. Clearing app data removes them. Page position is used only to resume reading and decide which cards can carry over. Recommendations use explicit actions on this device.
 
-Reading from the network still reveals information. Relays can observe your IP and the public keys and event IDs requested. A NIP-05 lookup contacts the named domain. Remote note images, article images and avatars are off by default. You can enable automatic images for the current reading card in setup or Settings. Posts with content warnings or NSFW labels require a tap to reveal and a separate tap for images. Unmarked posts may still contain explicit material. Loading them reveals your request to their hosts. External links leave the reader.
+Reading from the network still reveals information. Relays can observe your IP and the public keys and event IDs requested. A NIP-05 lookup contacts the named domain. Remote note images, article images and avatars are off by default. You can enable automatic images for the current reading card in setup or Settings. Posts with content warnings or NSFW labels require a tap to reveal and a separate tap for images. Unmarked posts may still contain explicit material. Loading them reveals your request to their hosts. External links open outside the reader.
+
+Tap “Load preview” on a note to request a title and description from the linked HTTPS site. The site can see your IP address and the URL requested. Automatic previews are a separate option in setup and Settings, off by default. They cover up to two links on the current card. Sensitive posts always require a tap for previews. Previews skip redirects and external images.
 
 ## Development
 
 Use JDK 21, Android SDK Platform 37.0 and Build Tools 37.0.0. Set `ANDROID_HOME` to your SDK root. Minimum supported Android version is API 26.
-nSet `KTFMT_JAR` to the ktfmt 0.64 standalone jar. Run the tests online once to cache Robolectric’s API 35 Android jar and Gradle dependencies. For subsequent runs use `./gradlew --offline testDebugUnitTest` with the same caches. Review changes to the verification metadata before accepting dependency upgrades.
+
+Set `KTFMT_JAR` to the ktfmt 0.64 standalone jar. Run the tests online once to cache Robolectric’s API 35 Android jar and Gradle dependencies. For subsequent runs use `./gradlew --offline testDebugUnitTest` with the same caches. Review changes to the verification metadata before accepting dependency upgrades.
 
 ```sh
 java -jar "$KTFMT_JAR" --kotlinlang-style --dry-run --set-exit-if-changed $(find app/src -name "*.kt")
