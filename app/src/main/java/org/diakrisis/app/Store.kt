@@ -25,7 +25,7 @@ fun Event.valid() = runCatching {
 }
     .getOrDefault(false)
 
-@Entity(indices = [Index("kind", "pubkey"), Index("createdAt")])
+@Entity(indices = [Index("kind", "pubkey"), Index("createdAt"), Index("fetched")])
 data class Cached(
     @PrimaryKey val id: String,
     val json: String,
@@ -64,6 +64,7 @@ data class Issue(
     val built: Long,
     val size: Int,
     val position: Int = 0,
+    @ColumnInfo(defaultValue = "0") val testList: Boolean = false,
 )
 
 @Entity data class Presented(@PrimaryKey val id: String, val shownAt: Long)
@@ -233,6 +234,19 @@ abstract class Store {
     )
     abstract fun nearbyLists(times: List<Long>): List<Cached>
 
+    @Query("UPDATE Cached SET fetched=:time WHERE id IN (:ids)")
+    abstract fun confirm(ids: List<String>, time: Long)
+
+    @Query(
+        "SELECT DISTINCT pubkey FROM Cached WHERE kind=:kind AND pubkey IN (:authors) AND fetched>=:since"
+    )
+    abstract fun recentAuthors(kind: Int, authors: List<String>, since: Long): List<String>
+
+    @Query(
+        "SELECT pubkey,kind,tags FROM Cached WHERE kind IN (:kinds) AND pubkey IN (:authors) AND createdAt>=:since ORDER BY createdAt DESC,id LIMIT 1500"
+    )
+    abstract fun activity(kinds: List<Int>, authors: List<String>, since: Long): List<ActivityTags>
+
     @Query("SELECT * FROM Origin") abstract fun origins(): List<Origin>
 
     @Insert(onConflict = OnConflictStrategy.IGNORE) abstract fun rememberOrigins(rows: List<Origin>)
@@ -295,7 +309,7 @@ abstract class Store {
 
     @Transaction
     open fun replace(issue: Issue, cards: List<Card>) {
-        record(cards.map { Presented(it.id, issue.built) })
+        if (!issue.testList) record(cards.map { Presented(it.id, issue.built) })
         clearCards()
         clearIssue()
         setIssue(issue)
@@ -315,7 +329,7 @@ abstract class Store {
             Presented::class,
             BookmarkSet::class,
         ],
-    version = 4,
+    version = 5,
 )
 abstract class Library : RoomDatabase() {
     abstract fun store(): Store
@@ -332,7 +346,7 @@ abstract class Library : RoomDatabase() {
                                 Library::class.java,
                                 "diakrisis",
                             )
-                            .addMigrations(upgrade1, upgrade2, upgrade3)
+                            .addMigrations(upgrade1, upgrade2, upgrade3, upgrade4)
                             .build()
                             .also { db = it }
                 }

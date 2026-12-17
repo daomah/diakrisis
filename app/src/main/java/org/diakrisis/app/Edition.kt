@@ -81,9 +81,10 @@ fun edition(
             }
     // Equal timestamps share the same recency rank. This is independent of the final score.
     val rank = mutableMapOf<Long, Int>()
-    eligible
-        .sortedByDescending { it.time }
-        .forEachIndexed { i, item -> rank.putIfAbsent(item.time, i + 1) }
+    if (alphaTesting)
+        eligible
+            .sortedByDescending { it.time }
+            .forEachIndexed { i, item -> rank.putIfAbsent(item.time, i + 1) }
     val ranked = eligible.map { note ->
         val voters = byTarget[note.id].orEmpty()
         val moderate = voters.filter { affinity.getValue(it.first) / top in 0.2..0.4 }
@@ -118,7 +119,10 @@ fun edition(
                     else -> "${age/1440} d ${age%1440/60} h"
                 }
             add(
-                "Published $elapsed before selection. By recency, #${rank.getValue(note.time)} of ${eligible.size} eligible posts."
+                "Published $elapsed before selection." +
+                    if (alphaTesting)
+                        " By recency, #${rank.getValue(note.time)} of ${eligible.size} eligible posts."
+                    else ""
             )
             addAll(evidence.reasons)
             if (best == null && evidence.reasons.isEmpty())

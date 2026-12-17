@@ -57,14 +57,14 @@ fun Store.authored(kinds: List<Int>, keys: List<String>) =
 
 fun Store.related(ids: List<String>) = ids.distinct().chunked(800).flatMap { byIds(it).decode() }
 
-fun Store.forRanking(authors: List<String>, offset: Int): List<Event> {
+fun Store.forRanking(authors: List<String>, offset: Int, resetAt: Long = 0): List<Event> {
     val batch = authorBatches(authors, offset).flatten()
     val directory = authored(listOf(10002), batch)
     val graph =
-        if (actions().any { it.kind in weights }) authored(listOf(3), batch) else emptyList()
-    val active = batch + graph.secondDegree(batch)
-    val signals = if (graph.isEmpty()) emptyList() else authored(weights.keys.toList(), active)
-    return (directory + graph + signals + kept().decode() + recent(3000).decode()).latest()
+        if (actions().any { it.kind in weights && it.createdAt > resetAt })
+            authored(listOf(3), batch)
+        else emptyList()
+    return (directory + graph + kept().decode() + recent(3000).decode()).latest()
 }
 
 // Fit three batches of three 80-author filters per kind into bounded REQs.
@@ -108,7 +108,7 @@ class Relays(
         snapshot?.values?.toList()?.latest() ?: store.kinds(listOf(10002)).decode().latest()
 
     companion object {
-        private val connections = Semaphore(3)
+        private val connections = Semaphore(5)
         private val blocked = ConcurrentHashMap.newKeySet<String>()
         private var leases = 0
         private val shared by lazy {
@@ -171,8 +171,12 @@ class Relays(
         phase: Phase = Phase.Other,
     ): List<Event> = coroutineScope {
         val selected =
-            requests.filter { it.second.isNotEmpty() && available(it.first) }.take(budget)
-        budget -= selected.size
+            synchronized(this@Relays) {
+                requests
+                    .filter { it.second.isNotEmpty() && available(it.first) }
+                    .take(budget)
+                    .also { budget -= it.size }
+            }
         selected
             .map { (url, filters) ->
                 async(Dispatchers.IO) {
@@ -239,6 +243,9 @@ class Relays(
                         accepted.forEach { snapshot?.put(it.id, it) }
                         verified.addAll(accepted)
                     }
+                    val confirmed =
+                        verified.filter { it.kind == 3 || it.kind == 10002 }.map { it.id }
+                    if (confirmed.isNotEmpty()) store.confirm(confirmed, now())
                     verified
                 }
             }
@@ -249,13 +256,23 @@ class Relays(
 
     private suspend fun outbox(authors: List<String>): List<String> {
         if (authors.isEmpty()) return fallback
-        query(
-            fallback,
-            authors.chunked(80).map {
-                Filter(authors = it, kinds = listOf(10002), limit = it.size)
-            },
-            Phase.Directory,
-        )
+        val cached =
+            if (snapshot == null) emptySet()
+            else
+                store
+                    .recentAuthors(10002, authors, now() - 86400)
+                    .intersect(
+                        snapshot.values.filter { it.kind == 10002 }.map { it.pubKey }.toSet()
+                    )
+        val missing = authors.filterNot { it in cached }
+        if (missing.isNotEmpty())
+            query(
+                fallback,
+                missing.chunked(80).map {
+                    Filter(authors = it, kinds = listOf(10002), limit = it.size)
+                },
+                Phase.Directory,
+            )
         return routes(authors, buildEvents())
     }
 
@@ -385,11 +402,16 @@ class Relays(
             )
     }
 
-    suspend fun fetch(people: List<String>, manual: Boolean = false) {
+    suspend fun fetch(
+        people: List<String>,
+        manual: Boolean = false,
+        offset: Int = 0,
+        resetAt: Long = 0,
+    ) {
         if (people.isEmpty() || fallback.isEmpty()) return
-        val batches = authorBatches(people, context.prefs().getInt("sourceOffset", 0))
+        val batches = authorBatches(people, offset)
         val authors = batches.flatten()
-        val includeGraph = store.actions().any { it.kind in weights }
+        val includeGraph = store.actions().any { it.kind in weights && it.createdAt > resetAt }
         if (manual || !includeGraph) relayWaitMs = 2000L
         val urls = outbox(authors)
         // Bound slow relay batches individually so curator activity and its referenced
@@ -410,22 +432,35 @@ class Relays(
                 (preferred.take(1) + backups + preferred.drop(1)).distinct().filter(::available)
             val needed =
                 if (includeGraph)
-                    batch.toSet() -
-                        store
-                            .forAuthors(listOf(3), batch)
-                            .filter { now() - it.fetched < 86400 }
-                            .map { it.pubkey }
-                            .toSet()
+                    batch.toSet() - store.recentAuthors(3, batch, now() - 86400).toSet()
                 else emptySet()
             val filters =
                 postFilters(batch, false) +
                     needed.chunked(80).map { Filter(authors = it, kinds = listOf(3), limit = 20) }
             destinations.take(if (batches.size == 1) 3 else 2).map { it to filters }
         }
-        request((0..2).flatMap { i -> plans.mapNotNull { it.getOrNull(i) } }, Phase.Posts)
-        // Direct follows are enough for a cold start.
-        if (!includeGraph) return
-        val second = buildEvents().secondDegree(authors)
+        val requests = (0..2).flatMap { i -> plans.mapNotNull { it.getOrNull(i) } }
+        // A cached second hop lets both branches run immediately. With a cold graph,
+        // wait for the first post batch to supply the missing follow lists.
+        val known = if (includeGraph) buildEvents().secondDegree(authors) else emptyList()
+        coroutineScope {
+            val posts = async { request(requests, Phase.Posts) }
+            if (includeGraph) {
+                val second = known.ifEmpty {
+                    posts.await()
+                    buildEvents().secondDegree(authors)
+                }
+                fetchActivity(authors, second, urls)
+            }
+            posts.await()
+        }
+    }
+
+    private suspend fun fetchActivity(
+        authors: List<String>,
+        second: List<String>,
+        urls: List<String>,
+    ) {
         val curators = authors + second
         val activity =
             query(

@@ -268,7 +268,7 @@ class TestStorage {
             sql.version = 1
         }
         Room.databaseBuilder(app, Library::class.java, name)
-            .addMigrations(upgrade1, upgrade2, upgrade3)
+            .addMigrations(upgrade1, upgrade2, upgrade3, upgrade4)
             .allowMainThreadQueries()
             .build()
             .let {
@@ -348,13 +348,42 @@ class TestStorage {
             val cards = recommend(store, posts, listOf(key), 2, testList = true)
             assertEquals(2, cards.size)
             assertTrue(cards.none { it.rolled || it.id in store.history() })
-            store.replace(Issue(slot, build, 2), cards)
+            store.replace(Issue(slot, build, 2, testList = true), cards)
             store.reach(build - 1, 1)
             assertEquals(0, store.current()!!.position)
             assertTrue(store.slots().none { it.card.seen })
         }
-        assertTrue(recommend(store, posts, listOf(key), 2, testList = true).isEmpty())
-        assertEquals(6, store.history().size)
+        assertTrue(store.history().isEmpty())
+        assertTrue(recommend(store, posts, listOf(key), 2).none { it.rolled })
         assertNull(slotForBuild(Schedule(), clock, slot, 0))
+    }
+
+    @Test
+    fun boundedCuratorsRespectCutoffAndLatestLists() {
+        val store = db.store()
+        fun row(id: String, kind: Int, time: Long, tags: String) =
+            Cached(id, "opaque", "wss://example.org", time, kind, key, time, tags)
+        store.cache(
+            listOf(
+                row("old", 7, 1, """[["e","ancient"]]"""),
+                row("first", 30003, 12, """[["d","a"],["e","removed"]]"""),
+                row("latest", 30003, 13, """[["d","a"],["e","kept"]]"""),
+                row("new", 9802, 15, """[["a","article"]]"""),
+            )
+        )
+        assertEquals(
+            mapOf("kept" to 3, "post" to 4),
+            store.curatorSignals(listOf(key), mapOf("article" to "post"), 10)[key],
+        )
+    }
+
+    @Test
+    fun reportIsBoundedAndUsesFixedFields() {
+        val report = BuildReport()
+        repeat(30) { report.record(Phase.Posts, Outcome.Timeout, 77, 3) }
+        assertEquals(24, report.render().lines().drop(1).size)
+        assertTrue(
+            report.render().lines().drop(1).all { it == "Posts · Timeout · 77 ms · 3 events" }
+        )
     }
 }

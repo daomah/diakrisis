@@ -52,6 +52,8 @@ Store every action locally as an unsigned template with original created_at. No 
 - Page through one card at a time. Paging past a card marks it seen without manual confirmation. Only never-reached cards roll over, once, ahead of new items within the size limit. A reached card cannot roll over even if the reader stops there. Keep position out of scoring.
 - Aim for about 15% window items with a subtle marker. End with “You're caught up” and an edition recap of saves, highlights and reactions. No further page, recommendations or invitations to keep reading.
 
+Temporary maintainer-approved alpha test exception to rules 1–2 only for the Settings control “Build fresh test list”. Gate it in the UI and worker to debug alpha versions. Each request replaces a finite list, never appends or offers more from the end screen. Skip rollover and keep test presentations out of normal history and schedule rotation. Remove this control before distribution beyond testing.
+
 ## Reader and media
 
 Treat NIP-23 articles (30023) as first-class edition items. Render Markdown headings, lists, block quotes, links, images and nostr: references. Offer adjustable type, no counts in the reader and text selection for private 9802 highlights with the article address in an a tag and quoted text. Restore highlights on reopening and include them in Library. Give the finite save-for-later queue a count and an empty state.

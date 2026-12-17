@@ -165,3 +165,11 @@ val upgrade3 =
             )
         }
     }
+
+val upgrade4 =
+    object : Migration(4, 5) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE Issue ADD COLUMN testList INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("CREATE INDEX index_Cached_fetched ON Cached(fetched)")
+        }
+    }

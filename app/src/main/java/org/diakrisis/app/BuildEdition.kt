@@ -29,6 +29,43 @@ fun List<Event>.secondDegree(authors: List<String>): List<String> {
 fun List<Pair<String, Int>>.signals() =
     groupBy({ it.first }, { it.second }).mapValues { it.value.max() }
 
+// These projections are local ranking inputs, never signed events.
+data class ActivityTags(val pubkey: String, val kind: Int, val tags: String)
+
+fun Store.curatorSignals(
+    keys: List<String>,
+    ids: Map<String, String>,
+    since: Long,
+): Map<String, Signals> {
+    if (keys.isEmpty()) return emptyMap()
+    val seen = hashSetOf<Triple<String, Int, String>>()
+    val result = mutableMapOf<String, MutableMap<String, Int>>()
+    for (row in activity(weights.keys.toList(), keys, since)) {
+        val tags = org.json.JSONArray(row.tags)
+        val targets = mutableListOf<String>()
+        var identifier: String? = null
+        for (i in 0 until tags.length()) {
+            val pair = tags.optJSONArray(i) ?: continue
+            if (pair.length() < 2) continue
+            val value = pair.optString(1)
+            when (pair.optString(0)) {
+                "e" -> targets.add(value)
+                "a" -> ids[value]?.let { targets.add(it) }
+                "d" -> if (identifier == null) identifier = value
+            }
+        }
+        if (row.kind == 10003 || row.kind == 30003) {
+            val key =
+                Triple(row.pubkey, row.kind, if (row.kind == 10003) "" else identifier.orEmpty())
+            if (!seen.add(key)) continue
+        }
+        val signals = result.getOrPut(row.pubkey) { mutableMapOf() }
+        for (target in targets) signals[target] =
+            maxOf(signals[target] ?: 0, weights.getValue(row.kind))
+    }
+    return result
+}
+
 fun recommend(
     db: Store,
     events: List<Event>,
@@ -36,6 +73,8 @@ fun recommend(
     size: Int,
     sources: Sources = Sources(),
     testList: Boolean = false,
+    offset: Int = 0,
+    resetAt: Long = 0,
 ): List<Card> {
     val notes = events.filter { it.standalone() }
     val shown = db.history().toHashSet()
@@ -43,24 +82,14 @@ fun recommend(
     val ids = notes.filter { it.kind == 30023 }.associate { it.address to it.id }
     val mine =
         db.actions()
+            .filter { it.createdAt > resetAt }
             .mapNotNull { action ->
                 weights[action.kind]?.let { (ids[action.address] ?: action.target) to it }
             }
             .signals()
-    val graph = if (mine.isEmpty()) emptySet() else (authors + events.secondDegree(authors)).toSet()
-    val public =
-        events
-            .filter { it.pubKey in graph && it.kind in weights }
-            .groupBy { it.pubKey }
-            .mapValues { (_, actions) ->
-                actions
-                    .flatMap { e ->
-                        (e.values("e") + e.values("a").mapNotNull { ids[it] }).map {
-                            it to weights.getValue(e.kind)
-                        }
-                    }
-                    .signals()
-            }
+    val batch = authorBatches(authors, offset).flatten()
+    val graph = if (mine.isEmpty()) emptyList() else (batch + events.secondDegree(batch)).distinct()
+    val public = db.curatorSignals(graph, ids, now() - 30 * 86400L)
     val names =
         db.authored(listOf(0), public.keys.toList())
             .mapNotNull { profile ->
@@ -78,7 +107,8 @@ fun recommend(
             .toMap()
     return edition(
         size,
-        if (testList) emptyList() else db.slots().map { it.card }.filter { it.id in eligible },
+        if (testList || db.current()?.testList == true) emptyList()
+        else db.slots().map { it.card }.filter { it.id in eligible },
         notes.map {
             Candidate(
                 it.id,
@@ -247,13 +277,21 @@ class BuildEdition(private val context: Context, params: WorkerParameters) :
                             .map { it.pubkey }
                             .ifEmpty { sources.members.values.flatten().distinct() }
                     if (authors.isEmpty()) return@withLock Result.failure()
-                    val events = store.forRanking(authors, prefs.getInt("sourceOffset", 0))
+                    val offsetKey = if (testList) "testOffset" else "sourceOffset"
+                    val offset = prefs.getInt(offsetKey, 0)
+                    val resetAt = prefs.getLong("resetAt", 0)
+                    val events = store.forRanking(authors, offset, resetAt)
                     report.step(Step.Cache)
                     val fetching = elapsedRealtime()
                     setProgress(workDataOf("stage" to "Finding notes and articles…"))
                     Relays(context, store, events, report).use { relays ->
                         withTimeoutOrNull(if (current == 0L) 16000L else 30000L) {
-                            relays.fetch(authors, manual = timed == 0L)
+                            relays.fetch(
+                                authors,
+                                manual = timed == 0L,
+                                offset = offset,
+                                resetAt = resetAt,
+                            )
                         }
                         report.step(Step.Fetch)
                         val ranking = elapsedRealtime()
@@ -261,15 +299,24 @@ class BuildEdition(private val context: Context, params: WorkerParameters) :
                         val size = prefs.getInt("size", 25)
                         val fresh = relays.buildEvents()
                         report.step(Step.Preparation)
-                        val cards = recommend(store, fresh, authors, size, sources, testList)
+                        val cards =
+                            recommend(
+                                store,
+                                fresh,
+                                authors,
+                                size,
+                                sources,
+                                testList,
+                                offset,
+                                resetAt,
+                            )
                         report.step(Step.Ranking)
-                        // Test lists share a schedule slot. Give every replacement its own pager
-                        // and
-                        // timing identity.
+                        // Give each test list its own pager and timing identity.
                         val built = maxOf(now(), (previous?.built ?: 0L) + 1)
                         val replaceList = cards.isNotEmpty() || (current != 0L && timed != 0L)
                         db.runInTransaction {
-                            if (replaceList) store.replace(Issue(slot, built, size), cards)
+                            if (replaceList)
+                                store.replace(Issue(slot, built, size, testList = testList), cards)
                             report.step(Step.Saving)
                             store.prune(now() - prefs.getInt("days", 30) * 86400L)
                         }
@@ -279,8 +326,8 @@ class BuildEdition(private val context: Context, params: WorkerParameters) :
                             val advance = if (authors.size > 720) 720 else 79
                             prefs.edit {
                                 putInt(
-                                    "sourceOffset",
-                                    (prefs.getInt("sourceOffset", 0) + advance).mod(authors.size),
+                                    offsetKey,
+                                    (offset + advance).mod(authors.size),
                                 )
                             }
                             val ready = elapsedRealtime()
