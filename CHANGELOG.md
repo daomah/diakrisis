@@ -1,5 +1,11 @@
 # Android test builds
 
+## Alpha 9
+
+- Track overlapping imported follow lists on device. Inspect sources in Settings and filter by source in Library → Follows. Older imports can show possible matches from cached public lists.
+- Explain each new card with its route into the reading list, publication age, recency rank and relevant boosts. Keep the Alpha 8 scoring weights.
+- Request priority for manual builds on Android 12 and newer when the battery permits. Shorten individual relay waits on manual builds and report scheduling and build contention separately.
+
 ## Alpha 8
 
 - Experiment with local author and topic preferences from explicit actions. Favor articles and commentary, reduce near-duplicates and allow multiple posts by one author.

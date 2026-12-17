@@ -12,6 +12,14 @@ Reading holds your current reading list. Library keeps your private actions. Lat
 
 Each build requests fresh posts for up to 720 follows, rotating through larger lists. Relay availability and time limits affect what arrives. The reader ranks available posts locally. Alpha 8 uses your private actions to find authors and topics you care about and curators who share your interests. It favors articles and original commentary and gives similar posts less space. One author can appear several times. Tap “Why this is here” for details.
 
+## Where a recommendation came from
+
+Settings → Follow sources shows imported public keys, NIP-05 labels, packs and counts. Library → Follows filters people by source. A person can belong to several groups and counts once in your total. An import records a snapshot. Reimporting adds missing follows, including people you may have unfollowed locally. It leaves other follows in place.
+
+Versions through Alpha 8 discarded the importing account. Where possible, the app compares older follows with verified public lists already on this device. A cached match is only a clue. Those people remain in the unknown group until you import a matching source.
+
+On new cards, “Why this is here” shows the source and applicable ranking factors at selection time. The recency number compares publication times within the eligible posts available for that build. Two posts with the same timestamp share a rank. Carried cards retain the original explanation.
+
 ## Privacy
 
 Local actions live in the app's Room database. They are excluded from Android backup. Clearing app data removes them. Page position is used only to resume reading and decide which cards can carry over. Recommendations use explicit actions on this device.
