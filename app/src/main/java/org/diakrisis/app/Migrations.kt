@@ -180,3 +180,18 @@ val upgrade5 =
             db.execSQL("ALTER TABLE Slot ADD COLUMN curator TEXT")
         }
     }
+
+val upgrade6 =
+    object : Migration(6, 7) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "CREATE TABLE FinishedList(built INTEGER NOT NULL PRIMARY KEY, scheduled INTEGER NOT NULL, testList INTEGER NOT NULL, ids TEXT NOT NULL)"
+            )
+            // Only the current list still has an ordered set of cards and a saved page.
+            db.execSQL(
+                """INSERT INTO FinishedList SELECT built,scheduled,testList,
+            (SELECT group_concat(id, ',') FROM (SELECT id FROM Slot ORDER BY position))
+            FROM Issue WHERE position>0 AND position=(SELECT count(*) FROM Slot)"""
+            )
+        }
+    }

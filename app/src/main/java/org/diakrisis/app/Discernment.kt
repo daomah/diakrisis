@@ -29,12 +29,12 @@ fun Discernment(
     val categories =
         listOf(
             "Later",
+            "Completed",
             "Lists",
             "Highlights",
             "Would boost",
             "Reactions",
             "Follows",
-            "Completed",
             "Curators",
             "Feedback",
         )
@@ -76,8 +76,23 @@ fun Discernment(
         }
     }
     val count = if (category == "Follows") visible.size else filtered.size
-    Text(if (count == 1) "1 private entry" else "$count private entries")
+    if (category != "Completed")
+        Text(if (count == 1) "1 private entry" else "$count private entries")
     LazyColumn {
+        if (category == "Completed") {
+            item {
+                Heading("Finished reading lists")
+                if (s.finished.isEmpty())
+                    Text(
+                        "Lists appear here when you reach “You’re caught up.” Earlier versions didn’t keep past lists."
+                    )
+            }
+            items(s.finished, key = { it.built }) { FinishedRow(it, s, open) }
+            item {
+                Heading("Done in Later")
+                if (filtered.isEmpty()) Text("Items you mark Done in Later appear here.")
+            }
+        }
         if (category == "Follows") {
             items(visible.toList(), key = { it }) { key ->
                 Text(s.sources.describe(key), style = MaterialTheme.typography.bodySmall)
@@ -87,7 +102,7 @@ fun Discernment(
                 }
             }
         }
-        if (filtered.isEmpty() && count == 0)
+        if (category != "Completed" && filtered.isEmpty() && count == 0)
             item {
                 Text(
                     when (category) {
@@ -170,6 +185,45 @@ fun Discernment(
                         Text(if (a.completed) "Restore" else "Done")
                     }
                 TextButton({ delete(a) }) { Text("Delete") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FinishedRow(list: FinishedList, s: Shelf, open: (Event) -> Unit) {
+    val c = androidx.compose.ui.platform.LocalContext.current
+    var expanded by remember(list.built) { mutableStateOf(false) }
+    val ids = remember(list.ids) { list.ids.split(",") }
+    val label = if (list.testList) "Test list" else "Reading list"
+    HorizontalDivider()
+    TextButton({ expanded = !expanded }) {
+        Text("${if(expanded) "▾" else "▸"} $label · ${localStamp(list.built)} · ${ids.size} cards")
+    }
+    if (expanded) {
+        val available by
+            produceState<Map<String, Event>?>(null, list.built) {
+                value =
+                    withContext(Dispatchers.IO) {
+                        Library.open(c).store().related(ids).associateBy { it.id }
+                    }
+            }
+        val posts = available
+        if (posts == null) Text("Reading local copies…")
+        else {
+            if (posts.size < ids.size) Text("Some cards are no longer cached.")
+            ids.forEachIndexed { index, id ->
+                val note = posts[id] ?: return@forEachIndexed
+                key(id) {
+                    ProfileName(s, note.pubKey, prefix = "${index+1}. ")
+                    ContentGate(note) {
+                        if (note.kind == 30023)
+                            TextButton({ open(note) }) {
+                                Text(note.title.ifBlank { "Read article" })
+                            }
+                        else Text(s.readable(note.content), Modifier.padding(bottom = 12.dp))
+                    }
+                }
             }
         }
     }

@@ -69,6 +69,14 @@ data class Issue(
     @ColumnInfo(defaultValue = "0") val testList: Boolean = false,
 )
 
+@Entity
+data class FinishedList(
+    @PrimaryKey val built: Long,
+    val scheduled: Long,
+    val testList: Boolean,
+    val ids: String,
+)
+
 @Entity data class Presented(@PrimaryKey val id: String, val shownAt: Long)
 
 @Entity
@@ -166,6 +174,7 @@ abstract class Store {
     open fun prune(cutoff: Long) {
         pruneCache(cutoff)
         pruneHistory(cutoff)
+        pruneFinished(cutoff)
     }
 
     @Query("SELECT id FROM Presented") abstract fun history(): List<String>
@@ -347,9 +356,33 @@ abstract class Store {
 
     @Query("UPDATE Slot SET seen=1 WHERE position=:page") abstract fun mark(page: Int)
 
+    @Query("SELECT * FROM FinishedList ORDER BY built DESC")
+    abstract fun finished(): List<FinishedList>
+
+    @Query(
+        "DELETE FROM FinishedList WHERE built<:cutoff AND built NOT IN (SELECT built FROM Issue)"
+    )
+    abstract fun pruneFinished(cutoff: Long)
+
+    @Query("SELECT COUNT(*) FROM Slot") abstract fun cardCount(): Int
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE) abstract fun finish(list: FinishedList)
+
     @Transaction
     open fun reach(built: Long, page: Int) {
-        if (move(built, page) > 0) mark(page)
+        if (move(built, page) == 0) return
+        mark(page)
+        if (page > 0 && page == cardCount()) {
+            val issue = requireNotNull(current())
+            finish(
+                FinishedList(
+                    issue.built,
+                    issue.scheduled,
+                    issue.testList,
+                    slots().joinToString(",") { it.card.id },
+                )
+            )
+        }
     }
 
     @Transaction
@@ -372,9 +405,10 @@ abstract class Store {
             Issue::class,
             Slot::class,
             Presented::class,
+            FinishedList::class,
             BookmarkSet::class,
         ],
-    version = 6,
+    version = 7,
 )
 abstract class Library : RoomDatabase() {
     abstract fun store(): Store
@@ -391,7 +425,14 @@ abstract class Library : RoomDatabase() {
                                 Library::class.java,
                                 "diakrisis",
                             )
-                            .addMigrations(upgrade1, upgrade2, upgrade3, upgrade4, upgrade5)
+                            .addMigrations(
+                                upgrade1,
+                                upgrade2,
+                                upgrade3,
+                                upgrade4,
+                                upgrade5,
+                                upgrade6,
+                            )
                             .build()
                             .also { db = it }
                 }

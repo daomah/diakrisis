@@ -546,4 +546,18 @@ class TestReaderUi {
         }
         ui.onNodeWithText("Load images from elsewhere.example.org · this note only").assertExists()
     }
+
+    @Test
+    fun completedShowsFinishedListsSeparatelyFromLater() {
+        val current =
+            shelf.copy(
+                finished = listOf(FinishedList(3, 1, true, id), FinishedList(1, 1, false, id))
+            )
+        ui.setContent { Column { Discernment(current, {}, {}, {}, { _, _, _ -> }) } }
+        ui.onNodeWithText("Completed").performClick()
+        ui.onNodeWithText("Finished reading lists").assertExists()
+        ui.onNodeWithText("Test list ·", substring = true).assertExists()
+        ui.onNodeWithText("Reading list ·", substring = true).assertExists()
+        ui.onNodeWithText("Done in Later").assertExists()
+    }
 }

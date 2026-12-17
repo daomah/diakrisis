@@ -28,6 +28,7 @@ data class Shelf(
     val packs: List<Event>,
     val profiles: Map<String, JSONObject>,
     val sources: Sources = Sources(),
+    val finished: List<FinishedList> = emptyList(),
 ) {
     fun name(key: String) =
         listOf("display_name", "displayName", "name").firstNotNullOfOrNull { field ->
@@ -76,6 +77,7 @@ fun Store.snapshot(c: Context): Shelf {
                 it.pubKey to (runCatching { JSONObject(it.content) }.getOrNull() ?: JSONObject())
             },
         sources(c, rows, latest.filter { it.kind in packKinds }),
+        finished(),
     )
 }
 
@@ -117,10 +119,19 @@ class ReadingModel(private val app: Application) : AndroidViewModel(app) {
     fun reach(built: Long, page: Int) {
         viewModelScope.launch {
             lock.withLock {
-                withContext(Dispatchers.IO) { db.reach(built, page) }
+                val atEnd = page > 0 && page == shelf?.cards?.size
+                val history =
+                    withContext(Dispatchers.IO) {
+                        db.reach(built, page)
+                        if (atEnd) db.finished() else null
+                    }
                 val latest = shelf
                 if (latest?.issue?.built == built)
-                    shelf = latest.copy(issue = latest.issue.copy(position = page))
+                    shelf =
+                        latest.copy(
+                            issue = latest.issue.copy(position = page),
+                            finished = history ?: latest.finished,
+                        )
             }
         }
     }

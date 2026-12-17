@@ -268,12 +268,13 @@ class TestStorage {
             sql.version = 1
         }
         Room.databaseBuilder(app, Library::class.java, name)
-            .addMigrations(upgrade1, upgrade2, upgrade3, upgrade4, upgrade5)
+            .addMigrations(upgrade1, upgrade2, upgrade3, upgrade4, upgrade5, upgrade6)
             .allowMainThreadQueries()
             .build()
             .let {
                 val s = it.store()
                 assertEquals(listOf("a"), s.history())
+                assertEquals("a", s.finished().single().ids)
                 assertEquals(12L, s.forAuthors(listOf(1), listOf("author")).single().createdAt)
                 assertEquals("author", s.follows().single().pubkey)
                 val save = s.actions().single()
@@ -518,5 +519,30 @@ class TestStorage {
             )
         s.cache(listOf(row("-", "minus"), row("👎🏻", "down"), row("+", "yes")))
         assertEquals(mapOf("yes" to 1), s.curatorSignals(listOf(key), emptyMap(), 0)[key])
+    }
+
+    @Test
+    fun onlyAnEndPageArchivesEachListOnceAndNeverAffectsHistory() {
+        val store = db.store()
+        val cards = listOf(Card(key, ""), Card(parent, ""))
+        store.replace(Issue(5, 5, 25), cards)
+        store.reach(5, 1)
+        assertTrue(store.finished().isEmpty())
+        store.reach(5, 2)
+        store.reach(5, 0)
+        store.reach(5, 2)
+        assertEquals("$key,$parent", store.finished().single().ids)
+        store.replace(Issue(5, 6, 25, testList = true), listOf(Card(child, "")))
+        store.reach(5, 1)
+        assertEquals(1, store.finished().size)
+        store.reach(6, 1)
+        assertEquals(listOf(true, false), store.finished().map { it.testList })
+        assertEquals(setOf(key, parent), store.history().toSet())
+        store.prune(6)
+        assertEquals(6L, store.finished().single().built)
+        store.replace(Issue(7, 7, 25), emptyList())
+        store.reach(7, 0)
+        assertEquals(1, store.finished().size)
+        assertTrue(store.actions().isEmpty())
     }
 }
