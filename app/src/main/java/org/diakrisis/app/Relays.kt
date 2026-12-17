@@ -356,14 +356,21 @@ class Relays(private val context: Context, private val store: Store, initial: Li
             )
     }
 
-    suspend fun fetch(people: List<String>) {
+    suspend fun fetch(people: List<String>, manual: Boolean = false) {
         if (people.isEmpty() || fallback.isEmpty()) return
         val batches = authorBatches(people, context.prefs().getInt("sourceOffset", 0))
         val authors = batches.flatten()
         val includeGraph = store.actions().any { it.kind in weights }
-        if (!includeGraph) relayWaitMs = 2000L
+        if (manual || !includeGraph) relayWaitMs = 2000L
         val urls = outbox(authors)
-        if (!includeGraph) relayWaitMs = 3500L
+        // Bound slow relay batches individually so curator activity and its referenced
+        // posts can be resolved before the overall deadline.
+        relayWaitMs =
+            when {
+                manual && includeGraph -> 2500L
+                !includeGraph -> 3500L
+                else -> 5500L
+            }
         val directory = buildEvents().filter { it.kind == 10002 }
         // Give every batch a first attempt before retrying on a second relay.
         val plans = batches.mapIndexed { index, batch ->

@@ -147,13 +147,26 @@ suspend fun Context.reconcile() =
         }
     }
 
+private fun Context.batteryReady(): Boolean {
+    val battery = getSystemService(android.os.BatteryManager::class.java) ?: return false
+    return battery.isCharging ||
+        battery.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY) in 16..100
+}
+
+// Before Android 12 expedited workers require a foreground service and notification.
+// WorkManager disallows a battery constraint on expedited work, so check again on entry.
+internal fun manualWork(priority: Boolean): OneTimeWorkRequest =
+    OneTimeWorkRequestBuilder<BuildEdition>()
+        .addTag("manual")
+        .setInputData(workDataOf("requestedAt" to elapsedRealtime(), "priority" to priority))
+        .apply {
+            if (priority) setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+            else setConstraints(Constraints.Builder().setRequiresBatteryNotLow(true).build())
+        }
+        .build()
+
 fun Context.requestEdition(): java.util.UUID {
-    val work =
-        OneTimeWorkRequestBuilder<BuildEdition>()
-            .addTag("manual")
-            .setInputData(workDataOf("requestedAt" to elapsedRealtime()))
-            .setConstraints(Constraints.Builder().setRequiresBatteryNotLow(true).build())
-            .build()
+    val work = manualWork(android.os.Build.VERSION.SDK_INT >= 31 && batteryReady())
     WorkManager.getInstance(this)
         .enqueueUniqueWork("requested", ExistingWorkPolicy.KEEP, work)
         .result
@@ -169,7 +182,10 @@ class BuildEdition(private val context: Context, params: WorkerParameters) :
 
     override suspend fun doWork(): Result =
         withContext(Dispatchers.IO) {
+            val dispatched = elapsedRealtime()
             lock.withLock {
+                if (inputData.getBoolean("priority", false) && !context.batteryReady())
+                    return@withLock Result.retry()
                 val started = elapsedRealtime()
                 val requested = inputData.getLong("requestedAt", -1)
                 val timed = inputData.getLong("slot", 0)
@@ -213,7 +229,7 @@ class BuildEdition(private val context: Context, params: WorkerParameters) :
                 setProgress(workDataOf("stage" to "Finding notes and articles…"))
                 Relays(context, store, events).use { relays ->
                     withTimeoutOrNull(if (current == 0L) 16000L else 30000L) {
-                        relays.fetch(authors)
+                        relays.fetch(authors, manual = timed == 0L)
                     }
                     val ranking = elapsedRealtime()
                     setProgress(workDataOf("stage" to "Preparing your reading list…"))
@@ -258,6 +274,7 @@ class BuildEdition(private val context: Context, params: WorkerParameters) :
                                     ranking,
                                     ready,
                                     elapsedRealtime(),
+                                    dispatched,
                                 ),
                             )
                         }
@@ -275,11 +292,13 @@ fun buildDetails(
     ranking: Long,
     ready: Long,
     finished: Long,
+    dispatched: Long = started,
 ): String {
     fun seconds(ms: Long) = java.lang.String.format(java.util.Locale.ROOT, "%.1f s", ms / 1000.0)
     val manual = requested in 0..started
     return listOfNotNull(
-            if (manual) "Waiting to start · " + seconds(started - requested) else null,
+            if (manual) "Waiting to start · " + seconds(dispatched - requested) else null,
+            if (manual) "Waiting for another build · " + seconds(started - dispatched) else null,
             "Reading cache · " + seconds(fetching - started),
             "Fetching and verifying · " + seconds(ranking - fetching),
             "Selecting and saving · " + seconds(ready - ranking),

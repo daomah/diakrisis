@@ -228,6 +228,11 @@ abstract class Store {
 
     @Insert(onConflict = OnConflictStrategy.IGNORE) abstract fun insert(rows: List<Follow>)
 
+    @Query(
+        "SELECT * FROM Cached WHERE kind=3 AND fetched IN (:times) ORDER BY fetched DESC LIMIT 16"
+    )
+    abstract fun nearbyLists(times: List<Long>): List<Cached>
+
     @Query("SELECT * FROM Origin") abstract fun origins(): List<Origin>
 
     @Insert(onConflict = OnConflictStrategy.IGNORE) abstract fun rememberOrigins(rows: List<Origin>)

@@ -207,6 +207,10 @@ class TestEdition {
     fun buildTimesSeparateSchedulingFromNetworkAndEnrichment() {
         val result = buildDetails(1000, 3000, 3500, 6000, 7000, 9500)
         assertTrue(result.contains("Waiting to start · 2.0 s"))
+        val queued = buildDetails(1000, 3000, 3500, 6000, 7000, 9500, 1500)
+        assertTrue(queued.contains("Waiting to start · 0.5 s"))
+        assertTrue(queued.contains("Waiting for another build · 1.5 s"))
+        assertTrue(queued.contains("List ready · 6.0 s"))
         assertTrue(result.contains("Fetching and verifying · 2.5 s"))
         assertTrue(result.contains("List ready · 6.0 s"))
         assertTrue(result.contains("Names and quotes afterward · 2.5 s"))

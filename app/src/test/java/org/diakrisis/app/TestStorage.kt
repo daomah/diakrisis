@@ -26,6 +26,14 @@ class TestStorage {
     }
 
     @Test
+    fun manualRequestModesBuildWithoutForegroundServices() {
+        for (priority in listOf(false, true)) {
+            val work = manualWork(priority)
+            assertTrue("manual" in work.tags)
+        }
+    }
+
+    @Test
     fun launchWithOfflineEdition() {
         val app = RuntimeEnvironment.getApplication()
         val store = Library.open(app).store()
@@ -297,5 +305,31 @@ class TestStorage {
         assertTrue(s.origins().isEmpty())
         assertEquals(ImportSummary(1, 0), s.applySeed(event, "old@example.org"))
         assertFalse(s.sources(app, s.follows(), emptyList()).forAuthor(parent).single().possible)
+    }
+
+    @Test
+    fun legacyNpubRequiresBothMatchingTimeAndWholeBatch() {
+        val app = RuntimeEnvironment.getApplication()
+        val s = db.store()
+        s.insert(listOf(Follow(parent, "import:kind3", 50), Follow(child, "import:kind3", 50)))
+        val event =
+            Event(
+                child,
+                key,
+                1,
+                3,
+                arrayOf(arrayOf("p", parent), arrayOf("p", child)),
+                "",
+                "a".repeat(128),
+            )
+        val row = Cached(child, event.toJson(), "wss://example.org", 1, 3, key, 1, "[]")
+        fun suggestions() =
+            s.sources(app, s.follows(), emptyList()).forAuthor(parent).filter { it.possible }
+        s.cache(listOf(row))
+        assertTrue(suggestions().isEmpty())
+        s.cache(listOf(row.copy(fetched = 48)))
+        assertEquals(NPub.create(key), suggestions().single().owner)
+        s.insert(listOf(Follow(key, "import:kind3", 50)))
+        assertTrue(suggestions().isEmpty())
     }
 }

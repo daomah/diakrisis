@@ -64,6 +64,17 @@ fun Store.sources(c: Context, rows: List<Follow>, packs: List<Event>): Sources {
     }
     // A cached lookup is evidence of membership only, never proof of an import.
     if (legacy.isNotEmpty()) {
+        // Old npub and Amber imports had no identity log. Only suggest a match if a
+        // verified list arrived just before the entire batch of unknown follows.
+        val batches =
+            rows
+                .filter { it.pubkey in legacy }
+                .groupBy { it.addedAt }
+                .filterValues { it.size >= 2 }
+                .entries
+                .sortedByDescending { it.key }
+                .take(24)
+        val times = batches.flatMap { (time, _) -> (time - 10..time).toList() }.distinct()
         val lookups =
             c.prefs().all.filter { (k, v) ->
                 '@' in k && ':' !in k && v is String && pubkeyPattern.matches(v)
@@ -75,6 +86,20 @@ fun Store.sources(c: Context, rows: List<Follow>, packs: List<Event>): Sources {
             val source = Source("Cached match · $label", NPub.create(key), true)
             list.members().filter { it in legacy }.forEach { add(source, it) }
         }
+        if (times.isNotEmpty())
+            for (cached in nearbyLists(times)) {
+                if (cached.pubkey in lists) continue
+                val list = Event.fromJsonOrNull(cached.json) ?: continue
+                val keys = list.members().toHashSet()
+                val npub = NPub.create(list.pubKey)
+                val source =
+                    Source("Cached match · " + npub.take(11) + "…" + npub.takeLast(6), npub, true)
+                for ((time, batch) in batches) {
+                    if (time - cached.fetched in 0L..10L && batch.all { it.pubkey in keys }) {
+                        batch.forEach { add(source, it.pubkey) }
+                    }
+                }
+            }
     }
     return Sources(groups)
 }
