@@ -5,7 +5,7 @@
 - [x] Offer personal imports, chosen curators and bulk imports with a preview.
 - [x] Reduce repeated scorecards and offer explicit, reversible feedback.
 - [ ] Compare the same follows with and without a trusted curator. Check both the variety of authors and the usefulness of each explanation.
-- [ ] Deferred relay signal source experiment. Revisit after testing trusted curators. The detailed handoff is still pending.
+- [ ] [Relay signal source experiment](docs/proposals/signal-relay.md). Revisit after testing trusted curators. Awaiting the original handoff.
 
 ## Reading list performance
 
