@@ -204,36 +204,35 @@ fun effectiveSlot(current: Long, empty: Boolean) =
 fun Context.pendingSlot(current: Long, clock: ZonedDateTime = ZonedDateTime.now()) =
     schedule().pending(current, clock, prefs().getLong("scheduleChanged", 0))
 
+internal fun scheduledWork(slot: Long, recovery: Boolean, priority: Boolean): OneTimeWorkRequest {
+    require(!priority || recovery)
+    require(!recovery || slot <= now())
+    val constraints = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED)
+    if (!priority) constraints.setRequiresBatteryNotLow(true)
+    return OneTimeWorkRequestBuilder<BuildEdition>()
+        .addTag(if (recovery) "overdue" else "scheduled")
+        .setInputData(workDataOf("slot" to slot, "recovery" to recovery, "priority" to priority))
+        .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 5, TimeUnit.MINUTES)
+        .setConstraints(constraints.build())
+        .apply {
+            if (!recovery) setInitialDelay((slot - now()).coerceAtLeast(0), TimeUnit.SECONDS)
+            if (priority) setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+        }
+        .build()
+}
+
+// Never replace a queued job on resume. It may have started since the state check.
+// A due recovery and its original worker share the build lock and saved-slot guard.
 fun Context.plan(slot: Long, wake: Boolean = false) {
-    val due = slot <= now()
-    val request =
-        OneTimeWorkRequestBuilder<BuildEdition>()
-            .setInitialDelay((slot - now()).coerceAtLeast(0), TimeUnit.SECONDS)
-            .setInputData(workDataOf("slot" to slot))
-            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 5, TimeUnit.MINUTES)
-            .setConstraints(
-                Constraints.Builder()
-                    .setRequiredNetworkType(NetworkType.CONNECTED)
-                    .setRequiresBatteryNotLow(true)
-                    .build()
-            )
-            .build()
-    val manager = WorkManager.getInstance(this)
-    val name = "scheduled-$slot"
-    val delayed =
-        wake &&
-            due &&
-            manager.getWorkInfosForUniqueWork(name).get().any {
-                it.state == WorkInfo.State.ENQUEUED &&
-                    it.runAttemptCount == 0 &&
-                    it.initialDelayMillis > 0
-            }
+    val recovery = wake && slot <= now()
+    val priority = recovery && android.os.Build.VERSION.SDK_INT >= 31 && batteryReady()
     prefs().edit { putLong("planned", slot) }
-    manager.enqueueUniqueWork(
-        name,
-        if (delayed) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP,
-        request,
-    )
+    WorkManager.getInstance(this)
+        .enqueueUniqueWork(
+            if (recovery) "recover-$slot" else "scheduled-$slot",
+            ExistingWorkPolicy.KEEP,
+            scheduledWork(slot, recovery, priority),
+        )
 }
 
 internal val alphaTesting
@@ -249,7 +248,7 @@ fun slotForBuild(
 ): Long? =
     when {
         testList -> current.takeIf { alphaTesting && timed == 0L && it != 0L }
-        timed != 0L -> timed.takeIf { it > current }
+        timed != 0L -> timed.takeIf { it > current && it <= clock.toEpochSecond() }
         current == 0L -> clock.toEpochSecond()
         current > clock.toEpochSecond() -> null
         else -> schedule.pending(current, clock, changed)
@@ -322,6 +321,7 @@ class BuildEdition(private val context: Context, params: WorkerParameters) :
                 val started = elapsedRealtime()
                 val requested = inputData.getLong("requestedAt", -1)
                 val timed = inputData.getLong("slot", 0)
+                val recovery = inputData.getBoolean("recovery", false)
                 val prefs = context.prefs()
                 if (timed != 0L && timed != prefs.getLong("planned", 0))
                     return@withLock Result.success()
@@ -351,14 +351,36 @@ class BuildEdition(private val context: Context, params: WorkerParameters) :
                         prefs.getLong("scheduleChanged", 0),
                     ) ?: return@withLock if (timed != 0L) Result.success() else Result.failure()
 
+                // The original and resume jobs must share the same per-slot retry budget.
+                val attempt =
+                    if (timed != 0L && prefs.getLong("attemptSlot", 0) == slot)
+                        prefs.getInt("attempts", 0)
+                    else 0
                 val report = BuildReport()
-                report.buildType(testList, timed != 0L, runAttemptCount)
+                report.buildType(
+                    testList,
+                    timed != 0L,
+                    if (timed != 0L) attempt else runAttemptCount,
+                    recovery,
+                )
+                val interrupted = prefs.getString("interrupted", null)
+                if (interrupted != null) report.previousStop(interrupted)
+                prefs.edit {
+                    remove("measuredBuild")
+                    remove("buildDetails")
+                    if (timed != 0L) {
+                        putLong("lastScheduled", slot)
+                        putString("lastOutcome", "Building…")
+                    }
+                }
                 var committed = false
                 fun unsuccessful(reason: String): Result {
                     report.failed(reason)
                     if (timed == 0L) return Result.failure()
-                    val retry = runAttemptCount < 2 && reason != "No active sources"
+                    val retry = attempt < 2 && reason != "No active sources"
                     prefs.edit {
+                        putLong("attemptSlot", slot)
+                        putInt("attempts", attempt + 1)
                         putLong("lastScheduled", slot)
                         putString(
                             "lastOutcome",
@@ -416,7 +438,7 @@ class BuildEdition(private val context: Context, params: WorkerParameters) :
                         withTimeoutOrNull(if (current == 0L) 16000L else 30000L) {
                             relays.fetch(
                                 authors,
-                                manual = timed == 0L,
+                                manual = timed == 0L || recovery,
                                 offset = offset,
                                 resetAt = resetAt,
                             )
@@ -455,6 +477,8 @@ class BuildEdition(private val context: Context, params: WorkerParameters) :
                             committed = true
                             if (!testList) {
                                 prefs.edit {
+                                    remove("attemptSlot")
+                                    remove("attempts")
                                     remove("failedSlot")
                                     if (
                                         timed != 0L ||
@@ -508,11 +532,25 @@ class BuildEdition(private val context: Context, params: WorkerParameters) :
                             Result.success()
                         }
                     }
+                } catch (e: CancellationException) {
+                    val reason =
+                        if (android.os.Build.VERSION.SDK_INT >= 31) stopLabel(stopReason)
+                        else "Reason unavailable"
+                    report.interrupted(reason, committed)
+                    if (timed != 0L && !committed)
+                        prefs.edit {
+                            putString("lastOutcome", "Interrupted · $reason · Slot still due")
+                            putString("interrupted", reason)
+                        }
+                    throw e
                 } catch (e: Exception) {
                     currentCoroutineContext().ensureActive()
                     if (committed) Result.success() else unsuccessful("Build failed")
                 } finally {
-                    prefs.edit { putString("localReport", report.render()) }
+                    prefs.edit {
+                        putString("localReport", report.render())
+                        if (committed && !testList) remove("interrupted")
+                    }
                 }
             }
         }

@@ -12,6 +12,22 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.core.content.edit
+import androidx.work.WorkInfo
+
+internal fun stopLabel(reason: Int) =
+    when (reason) {
+        WorkInfo.STOP_REASON_CONSTRAINT_CONNECTIVITY -> "Network constraint"
+        WorkInfo.STOP_REASON_CONSTRAINT_BATTERY_NOT_LOW -> "Battery constraint"
+        WorkInfo.STOP_REASON_CANCELLED_BY_APP -> "Cancelled by app"
+        WorkInfo.STOP_REASON_PREEMPT -> "Preempted"
+        WorkInfo.STOP_REASON_TIMEOUT -> "Android timeout"
+        WorkInfo.STOP_REASON_DEVICE_STATE -> "Device state"
+        WorkInfo.STOP_REASON_QUOTA -> "Android quota"
+        WorkInfo.STOP_REASON_BACKGROUND_RESTRICTION -> "Background restriction"
+        WorkInfo.STOP_REASON_APP_STANDBY -> "App standby"
+        WorkInfo.STOP_REASON_USER -> "Stopped by user"
+        else -> "Reason unavailable"
+    }
 
 enum class Outcome {
     Finished,
@@ -50,14 +66,26 @@ class BuildReport {
     private val steps = mutableListOf<String>()
     private val requests = mutableListOf<String>()
 
-    fun buildType(test: Boolean, scheduled: Boolean, attempt: Int) {
+    fun buildType(test: Boolean, scheduled: Boolean, attempt: Int, recovery: Boolean = false) {
         val kind =
             when {
                 test -> "Test"
+                recovery -> "Overdue recovery"
                 scheduled -> "Scheduled"
                 else -> "Manual"
             }
         steps.add("$kind build · Attempt ${attempt+1}")
+    }
+
+    fun previousStop(label: String) {
+        steps.add("Previous scheduled interruption · $label")
+    }
+
+    fun interrupted(label: String, saved: Boolean) {
+        steps.add(
+            if (saved) "Enrichment interrupted · $label"
+            else "List unchanged · Interrupted · $label"
+        )
     }
 
     fun failed(reason: String) {
@@ -129,7 +157,10 @@ fun ReportButton(c: Context, building: Boolean) {
             dismissButton = {
                 Row {
                     TextButton({
-                        prefs.edit { remove("localReport") }
+                        prefs.edit {
+                            remove("localReport")
+                            remove("interrupted")
+                        }
                         report = null
                     }) {
                         Text("Delete")

@@ -545,4 +545,32 @@ class TestStorage {
         assertEquals(1, store.finished().size)
         assertTrue(store.actions().isEmpty())
     }
+
+    @Test
+    fun buildRecoveryIsImmediateOnlyForDueSlots() {
+        val due = now() - 60
+        val future = now() + 3600
+        for (priority in listOf(false, true)) {
+            assertTrue("overdue" in scheduledWork(due, true, priority).tags)
+            assertTrue(runCatching { scheduledWork(future, true, priority) }.isFailure)
+        }
+        assertTrue("scheduled" in scheduledWork(future, false, false).tags)
+        assertTrue(runCatching { scheduledWork(future, false, true) }.isFailure)
+    }
+
+    @Test
+    fun interruptionReportDistinguishesStoppedWorkFromEnrichment() {
+        val report = BuildReport()
+        report.buildType(false, true, 0, true)
+        report.interrupted(
+            stopLabel(androidx.work.WorkInfo.STOP_REASON_CONSTRAINT_CONNECTIVITY),
+            false,
+        )
+        assertTrue(report.render().contains("Overdue recovery"))
+        assertTrue(report.render().contains("List unchanged · Interrupted · Network constraint"))
+        assertFalse(report.render().contains("List ready"))
+        val finished = BuildReport()
+        finished.interrupted(stopLabel(Int.MAX_VALUE), true)
+        assertTrue(finished.render().contains("Enrichment interrupted · Reason unavailable"))
+    }
 }
