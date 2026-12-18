@@ -560,4 +560,26 @@ class TestReaderUi {
         ui.onNodeWithText("Reading list ·", substring = true).assertExists()
         ui.onNodeWithText("Done in Later").assertExists()
     }
+
+    @Test
+    fun interruptedReportHidesStaleTimingAndClarifiesTestSlot() {
+        val app = org.robolectric.RuntimeEnvironment.getApplication()
+        val built = now()
+        val issue = Issue(built + 3600, built, 25, testList = true)
+        app.prefs()
+            .edit()
+            .putLong("measuredBuild", built)
+            .putString("buildDetails", "Old timing")
+            .putString("localReport", "Scheduled build · Attempt 1\nPosts · Cancelled")
+            .apply()
+        ui.setContent {
+            Settings(app, Sources(), false, false, {}, {}, issue, {}, {}, false, {}, {}, {})
+        }
+        ui.onNodeWithText("Reading schedule").performClick()
+        ui.onNodeWithText("used no additional slot", substring = true).assertExists()
+        ui.onNodeWithText("‹ Settings").performClick()
+        ui.onNodeWithText("Diagnostics").performScrollTo().performClick()
+        ui.onNodeWithText("Old timing").assertDoesNotExist()
+        ui.onNodeWithText("Review build report").assertExists()
+    }
 }

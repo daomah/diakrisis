@@ -189,8 +189,13 @@ fun Settings(
                         "Diakrisis ${BuildConfig.VERSION_NAME}",
                         style = MaterialTheme.typography.bodySmall,
                     )
-                    if (issue != null && issue.built == p.getLong("measuredBuild", -1)) {
-                        Heading("Last reading list build")
+                    if (
+                        !building &&
+                            issue != null &&
+                            issue.built == p.getLong("measuredBuild", -1) &&
+                            p.getString("localReport", "").orEmpty().contains("\nList ready ·")
+                    ) {
+                        Heading("Last successful build")
                         Text(p.getString("buildDetails", "").orEmpty())
                     }
                     ReportButton(c, building)
@@ -502,10 +507,12 @@ private fun scheduleStatus(c: Context, issue: Issue, emptyListIssue: Boolean): B
         c.pendingSlot(effectiveSlot(issue.scheduled, emptyListIssue), clock) ?: return false
     val due = pending <= now
     Text("Current ${if(issue.testList) "test list" else "list"} built · ${localStamp(issue.built)}")
-    if (issue.scheduled > issue.built)
+    if (issue.testList)
+        Text(
+            "Previous slot · ${localStamp(issue.scheduled)}. The test list used no additional slot."
+        )
+    else if (issue.scheduled > issue.built)
         Text("Built early for ${localStamp(issue.scheduled)}. That slot is already used.")
-    else if (issue.testList)
-        Text("The test list kept the previous slot · ${localStamp(issue.scheduled)}")
     else if (emptyListIssue) Text("This list has no cards. Its scheduled slot can be retried.")
     if (due) {
         Text("Due · ${localStamp(pending)}")
