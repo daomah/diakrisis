@@ -1,5 +1,11 @@
 # Android test builds
 
+## Alpha 18
+
+- Recover an overdue slot without replacing the original scheduled job. Use the same short relay waits as a manual build for recovery, and check the saved list before either worker proceeds.
+- Show interrupted builds separately from relay timeouts, including Android’s stop reason when available. Avoid showing the previous successful build’s timing for an interrupted attempt.
+- Clarify that a test list inherits the last slot and does not consume a new one.
+
 ## Alpha 17
 
 - Recover the most recent overdue slot on resume. Preserve the current list if a scheduled build fails or returns no cards, and retry transient failures up to twice.

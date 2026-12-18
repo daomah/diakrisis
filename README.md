@@ -4,7 +4,7 @@ Diakrisis is an Android Nostr reader for people who contribute by choosing what 
 
 Each reading list has a last page. Turn through one card at a time, highlight a passage or save an article for later. At the end, “You're caught up” shows what you kept. By default you get up to 25 cards at 07:00 and 19:00 local time. Android may delay background work to conserve battery or wait for a connection. Building early uses the next slot.
 
-Settings → Reading schedule shows when the current list was built, whether you used a slot early and the next scheduled time. When Android delays work, returning to the app checks for the latest due list. If a build fails or finds no eligible cards, your previous list stays readable. Scheduled builds retry up to twice when sources are available. “Build overdue reading list” requests the missed slot and leaves the next one available.
+Settings → Reading schedule shows when the current list was built, whether you used a slot early and the next scheduled time. When Android delays work, returning to the app requests recovery of the latest due list. Android 12 and later can expedite this work when battery and network conditions allow. A scheduled job already in progress can finish normally. If a build fails or finds no eligible cards, your previous list stays readable. Scheduled builds retry up to twice when sources are available. “Build overdue reading list” requests the missed slot and leaves the next one available.
 
 In alpha debug builds, once you have a reading list, Settings → Reading schedule → Build fresh test list lets you run another discovery test even after building early. Each successful test replaces the current list, skips unread carryovers and leaves your scheduled slots alone. Starting in Alpha 13, test lists have their own author rotation and never enter normal presentation history. Repeated tests can surface the same post. Test actions still contribute to taste. Earlier builds combined regular and test history, so old entries expire together. If no fresh cards are available, your current list stays in place. Private actions stay in Library.
 
@@ -50,7 +50,7 @@ On new cards, “Why this is here” shows the source and applicable ranking fac
 
 ## Troubleshooting
 
-After a build finishes, open Settings → Diagnostics → Review build report. The latest local report lists the app version, stage durations and up to 24 relay requests by purpose, outcome, elapsed time and event count. Request durations can overlap and include waiting for a connection. Finished means the Quartz flow closed, which can include a relay closing a subscription. Counts are before signature filtering.
+After a build finishes, open Settings → Diagnostics → Review build report. When a job is interrupted, the report includes Android’s stop reason if available. A short interruption label carries into the next report to help diagnose recovery. The latest local report lists the app version, stage durations and up to 24 relay requests by purpose, outcome, elapsed time and event count. Request durations can overlap and include waiting for a connection. Finished means the Quartz flow closed, which can include a relay closing a subscription. Counts are before signature filtering.
 
 Review the report before copying it. The app never uploads it. Copy report uses the system clipboard, which may sync across devices. Delete removes the local report, leaving clipboard copies and the timing summary alone. The report excludes keys, URLs, filter contents, posts and private actions.
 
